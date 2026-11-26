@@ -4,14 +4,17 @@
 //
 // Staged by analysis_scripts/rp2040_logmel/run_logmel_golden_board.py with:
 //   common/crest_logmel.h, common/crest_logmel_tables.h  (front end)
+//   common/crest_logmel_norm.h                             (default front end only)
 //   golden_clips.h                                         (int16 test clips)
+// Default: the NAS v1 front end (centered frames, per-mel normalization);
+// -DCREST_LOGMEL_LEGACY=1: the old one (see crest_logmel.h).
 // After START it:
-//   1. dumps every clip's log-mel: "LM <clip> <frame> <64 x int32 Q16, hex LE>"
-//      and int8 input: "Q8 <clip> <frame> <64 x int8, hex>";
+//   1. dumps every clip's log-mel: "LM <clip> <frame> <mels x int32 Q16, hex LE>"
+//      and int8 input: "Q8 <clip> <frame> <mels x int8, hex>";
 //   2. times one frame (one 10 ms hop) over a whole clip:
 //      "TIMING frame_us n=.. min=.. median=.. max=..";
 //   3. times full windows computed in batch (all frames + int8 quantization)
-//      for 1 s (98 frames) and 2 s (198 frames):
+//      for 1 s (101 frames; legacy 98) and 2 s (201; legacy 198):
 //      "TIMING batch_1s_us runs=.. min=.. median=.. max=..";
 // then prints DONE. PCM for timing is copied into RAM first (as mic DMA
 // would deliver it); the dump reads clips from flash.
@@ -38,7 +41,7 @@
 namespace {
 
 constexpr int kMaxSamples2s = 2 * CREST_LOGMEL_SAMPLE_RATE;
-constexpr int kMaxFrames2s = 1 + (kMaxSamples2s - CREST_LOGMEL_FRAME_LENGTH) / CREST_LOGMEL_HOP_LENGTH;
+constexpr int kMaxFrames2s = CREST_LOGMEL_FRAMES(kMaxSamples2s);
 
 int16_t g_pcm[kMaxSamples2s];
 int8_t g_input[kMaxFrames2s * CREST_LOGMEL_NUM_MELS];
@@ -84,14 +87,23 @@ void PrintStats(const char* label, uint32_t* v, int n, const char* count_key) {
   Serial.println(v[n - 1]);
 }
 
+// int8 model input for mel bin m of one frame's log-mel.
+inline int8_t Quantize(const int32_t* ln_q16, int m) {
+#if CREST_LOGMEL_LEGACY
+  return crest_logmel::quantize(ln_q16[m], GOLDEN_INV_SCALE_Q24, GOLDEN_ZERO_POINT);
+#else
+  return crest_logmel::quantize(ln_q16[m], m);
+#endif
+}
+
 // All frames of the first num_samples of g_pcm, quantized into g_input.
 void BatchWindow(int num_samples) {
   const int frames = crest_logmel::num_frames(num_samples);
   for (int f = 0; f < frames; ++f) {
-    crest_logmel::frame(&g_pcm[f * CREST_LOGMEL_HOP_LENGTH], g_ln);
+    crest_logmel::frame_at(g_pcm, num_samples, f, g_ln);
     int8_t* row = &g_input[f * CREST_LOGMEL_NUM_MELS];
     for (int m = 0; m < CREST_LOGMEL_NUM_MELS; ++m) {
-      row[m] = crest_logmel::quantize(g_ln[m], GOLDEN_INV_SCALE_Q24, GOLDEN_ZERO_POINT);
+      row[m] = Quantize(g_ln, m);
     }
   }
 }
@@ -135,6 +147,10 @@ void setup() {
   Serial.print(state_bytes);
   Serial.print(" clips=");
   Serial.print(GOLDEN_NUM_CLIPS);
+  Serial.print(" legacy=");
+  Serial.print(CREST_LOGMEL_LEGACY);
+  Serial.print(" frames_1s=");
+  Serial.print(crest_logmel::num_frames(CREST_LOGMEL_SAMPLE_RATE));
 #if defined(ARDUINO_ARCH_ESP32)
   Serial.print(" cpu_mhz=");
   Serial.print(getCpuFrequencyMhz());
@@ -149,10 +165,10 @@ void setup() {
   for (int c = 0; c < GOLDEN_NUM_CLIPS; ++c) {
     const int frames = crest_logmel::num_frames(kGoldenClipLength[c]);
     for (int f = 0; f < frames; ++f) {
-      crest_logmel::frame(&kGoldenClips[c][f * CREST_LOGMEL_HOP_LENGTH], g_ln);
+      crest_logmel::frame_at(kGoldenClips[c], kGoldenClipLength[c], f, g_ln);
       int8_t q[CREST_LOGMEL_NUM_MELS];
       for (int m = 0; m < CREST_LOGMEL_NUM_MELS; ++m) {
-        q[m] = crest_logmel::quantize(g_ln[m], GOLDEN_INV_SCALE_Q24, GOLDEN_ZERO_POINT);
+        q[m] = Quantize(g_ln, m);
       }
       Serial.print("LM ");
       Serial.print(kGoldenClipName[c]);
@@ -179,7 +195,7 @@ void setup() {
   const int frames_1s = crest_logmel::num_frames(CREST_LOGMEL_SAMPLE_RATE);
   for (int f = 0; f < frames_1s; ++f) {
     const uint32_t t0 = micros();
-    crest_logmel::frame(&g_pcm[f * CREST_LOGMEL_HOP_LENGTH], g_ln);
+    crest_logmel::frame_at(g_pcm, CREST_LOGMEL_SAMPLE_RATE, f, g_ln);
     g_samples_us[f] = micros() - t0;
   }
   PrintStats("frame_us", g_samples_us, frames_1s, "n");

@@ -1,9 +1,20 @@
 // Copyright (c) 2026 UCLA Networked & Embedded Systems Laboratory
 // SPDX-License-Identifier: BSD-3-Clause
-// Integer-only log-mel front end matching the course-project training code
-// (embedded-systme-project/training/features.py, log_mel):
+// Integer-only log-mel front end matching the course-project training code:
 //   frame 400 / hop 160 at 16 kHz, periodic Hann, 512-point real FFT power
 //   spectrum, 64 Slaney mel bins, ln(max(mel, 1e-6)).
+//
+// Two front ends, selected at compile time:
+//   default (NAS v1, embedded-systme-project nas/data.py, extract()):
+//     librosa center=True with pad_mode="constant", i.e. the window is
+//     zero-padded by FRAME_LENGTH / 2 = 200 samples on each side and then
+//     framed as below (1 + n / 160 frames: 101 per 1 s). The int8 input is
+//     the per-mel z-score (ln - mean[m]) / (std[m] + 1e-8), quantized with the
+//     model's input scale / zero point; the whole affine is folded into
+//     per-mel tables in crest_logmel_norm.h (export_logmel_norm_tables.py).
+//   CREST_LOGMEL_LEGACY=1 (the old training/features.py log_mel): no
+//     centering (1 + (n - 400) / 160 frames: 98 per 1 s) and no
+//     normalization; quantize() takes one global scale / zero point.
 //
 // Integer pipeline per frame (no FPU needed; Cortex-M0+ friendly):
 //   1. y = pcm * hann_q16                (int32; x*w = y / 2^31)
@@ -15,9 +26,10 @@
 //   5. mel = sum(power * weight_u16) over each bin's sparse support (uint64)
 //   6. ln via a fixed-point log2 (CLZ + 257-entry LUT, Q16), plus the known
 //      exponents; floor at ln(1e-6)
-// Outputs are natural-log values in Q16 (int32). crest_logmel_quantize() maps
+// Outputs are natural-log values in Q16 (int32). crest_logmel::quantize() maps
 // them to the model's int8 input with round-half-to-even, like
-// np.clip(np.rint(x / scale) + zero_point, -128, 127) in the training repo.
+// np.clip(np.rint(x / scale) + zero_point, -128, 127) in the training repo,
+// where x is the z-scored log-mel (default) or the log-mel itself (legacy).
 //
 // PCM convention: int16 samples, float value = pcm / 32768 (soundfile float32
 // in [-1, 1)), 16 kHz mono.
@@ -31,6 +43,25 @@
 #include <string.h>
 
 #include "crest_logmel_tables.h"
+
+#ifndef CREST_LOGMEL_LEGACY
+#define CREST_LOGMEL_LEGACY 0
+#endif
+
+#if !CREST_LOGMEL_LEGACY
+// Per-model: generated from the feature cache's manifest.json (mean, std) and
+// the model's input scale / zero point. Stage it next to this header.
+#include "crest_logmel_norm.h"
+static_assert(CREST_LOGMEL_NORM_NUM_MELS == CREST_LOGMEL_NUM_MELS,
+              "crest_logmel_norm.h was generated for a different number of mel bins");
+#endif
+
+// Frames for n samples, usable in constant expressions (buffer sizes).
+#if CREST_LOGMEL_LEGACY
+#define CREST_LOGMEL_FRAMES(n) ((n) < CREST_LOGMEL_FRAME_LENGTH ? 0 : 1 + ((n) - CREST_LOGMEL_FRAME_LENGTH) / CREST_LOGMEL_HOP_LENGTH)
+#else
+#define CREST_LOGMEL_FRAMES(n) ((n) <= 0 ? 0 : 1 + (n) / CREST_LOGMEL_HOP_LENGTH)
+#endif
 
 #ifndef CREST_LOGMEL_FFT_BITS
 #define CREST_LOGMEL_FFT_BITS 16
@@ -187,25 +218,66 @@ inline void frame(const int16_t* pcm, int32_t* out_ln_q16) {
   }
 }
 
-// int8 = clamp(rint(ln / scale) + zero_point), round half to even, with
-// inv_scale_q24 = round(2^24 / scale).
-inline int8_t quantize(int32_t ln_q16, int32_t inv_scale_q24, int32_t zero_point) {
-  const int64_t v = (int64_t)ln_q16 * (int64_t)inv_scale_q24;  // Q40
-  int64_t q = v >> 40;                                         // floor
+// Round a Q40 value to the nearest integer, ties to even (np.rint).
+inline int64_t rint_q40(int64_t v) {
+  int64_t q = v >> 40;  // floor
   const uint64_t frac = (uint64_t)v & ((1ULL << 40) - 1);
   const uint64_t half = 1ULL << 39;
   if (frac > half || (frac == half && (q & 1))) q += 1;
-  q += zero_point;
+  return q;
+}
+
+inline int8_t clamp_int8(int64_t q) {
   if (q > 127) q = 127;
   if (q < -128) q = -128;
   return (int8_t)q;
 }
 
-// Number of frames for n samples (no centering).
-inline int num_frames(int num_samples) {
-  return num_samples < CREST_LOGMEL_FRAME_LENGTH
-             ? 0
-             : 1 + (num_samples - CREST_LOGMEL_FRAME_LENGTH) / CREST_LOGMEL_HOP_LENGTH;
+#if CREST_LOGMEL_LEGACY
+// int8 = clamp(rint(ln / scale) + zero_point), with
+// inv_scale_q24 = round(2^24 / scale).
+inline int8_t quantize(int32_t ln_q16, int32_t inv_scale_q24, int32_t zero_point) {
+  const int64_t v = (int64_t)ln_q16 * (int64_t)inv_scale_q24;  // Q40
+  return clamp_int8(rint_q40(v) + zero_point);
+}
+#else
+// int8 = clamp(rint((ln - mean[m]) / (std[m] + 1e-8) / scale) + zero_point)
+//      = clamp(rint(ln * a[m] + b[m])), with a[m] = 1 / ((std[m] + 1e-8) * scale)
+// in Q24 and b[m] = zero_point - mean[m] * a[m] in Q40 (crest_logmel_norm.h).
+// The zero point is an integer, so folding it into b[m] before rounding gives
+// the same result as adding it after.
+inline int8_t quantize(int32_t ln_q16, int mel) {
+  const int64_t v = (int64_t)ln_q16 * kCrestLogmelNormScaleQ24[mel] + kCrestLogmelNormBiasQ40[mel];  // Q40
+  return clamp_int8(rint_q40(v));
+}
+#endif
+
+// Number of frames for n samples: 1 + (n - 400) / 160 (legacy) or
+// 1 + n / 160 (centered).
+inline int num_frames(int num_samples) { return CREST_LOGMEL_FRAMES(num_samples); }
+
+// Frame f of a window of num_samples PCM samples. Legacy frames start at
+// f * hop. Centered frames start at f * hop - FRAME_LENGTH / 2 in the
+// unpadded window; samples outside [0, num_samples) read as zero, which is
+// librosa's center=True, pad_mode="constant". Interior frames are read in
+// place; only the first and last two frames of a 1 s window are copied.
+inline void frame_at(const int16_t* pcm, int num_samples, int f, int32_t* out_ln_q16) {
+#if CREST_LOGMEL_LEGACY
+  (void)num_samples;
+  frame(&pcm[f * CREST_LOGMEL_HOP_LENGTH], out_ln_q16);
+#else
+  static int16_t edge[CREST_LOGMEL_FRAME_LENGTH];
+  const int start = f * CREST_LOGMEL_HOP_LENGTH - CREST_LOGMEL_FRAME_LENGTH / 2;
+  if (start >= 0 && start + CREST_LOGMEL_FRAME_LENGTH <= num_samples) {
+    frame(&pcm[start], out_ln_q16);
+    return;
+  }
+  for (int i = 0; i < CREST_LOGMEL_FRAME_LENGTH; ++i) {
+    const int s = start + i;
+    edge[i] = (s >= 0 && s < num_samples) ? pcm[s] : 0;
+  }
+  frame(edge, out_ln_q16);
+#endif
 }
 
 }  // namespace crest_logmel

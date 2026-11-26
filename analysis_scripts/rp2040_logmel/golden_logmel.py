@@ -7,17 +7,30 @@ Clips (int16 PCM at 16 kHz) are built on the host:
 - synthetic: silence, 1 kHz sine at -6 dBFS, 50 Hz-7.95 kHz chirp at
   -12 dBFS, white noise at -20 dBFS, and a quiet clip (440 Hz sine at
   -50 dBFS plus noise at -60 dBFS);
-- optional real clips from ``--wav`` (read and resampled exactly like the
-  training repo's ``read_waveform``, centre-cropped or padded to the clip
-  length like ``crop_or_pad``).
+- optional real clips from ``--wav``, loaded by the reference front end's own
+  code (see below) and centre-cropped or zero-padded to the clip length.
 
 Every clip is quantized to int16 first, and the reference sees exactly those
 samples (``pcm / 32768``), so the comparison isolates the front end.
 
-The reference is the training repo's own ``training.features.log_mel``
-(imported from ``--training-repo``, not copied) with ``configs/baseline.yaml``.
+Two front ends (``--frontend``):
+
+- ``nas_v1`` (default): embedded-systme-project ``nas/data.py`` on the
+  ``crest_integration`` branch, imported from ``--nas-repo`` (a checkout or
+  ``git archive`` of that branch, not copied): ``crops`` (eval centre crop)
+  for real clips, ``extract`` for the log-mel (librosa ``center=True``,
+  constant padding, 101 frames per 1 s), then the per-mel z-score with the
+  feature cache's ``--manifest`` mean / std. The C build uses the default
+  ``crest_logmel.h`` with a ``crest_logmel_norm.h`` generated from the same
+  manifest and the model's input quantization (``--model``, or
+  ``--input-scale`` / ``--input-zero-point``).
+- ``legacy``: the old ``training.features.log_mel`` from ``--training-repo``
+  with ``configs/baseline.yaml`` (98 frames per 1 s, no normalization, the
+  DSCNN_64_SC input quantization); the C build uses ``CREST_LOGMEL_LEGACY=1``.
+
 The int8 reference is ``np.clip(np.rint(x / scale) + zero_point, -128, 127)``
-as in ``quantization/validate_int8.py``.
+as in ``quantization/validate_int8.py``, with ``x`` the normalized (nas_v1) or
+raw (legacy) float32 log-mel.
 
 Candidates:
 
@@ -39,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -52,9 +66,49 @@ DEFAULT_TRAINING_REPO = REPO_ROOT.parent / "embedded-systme-project"
 DEFAULT_BUILD_DIR = SCRIPT_DIR / "build"
 DEFAULT_RESULTS_DIR = SCRIPT_DIR / "results"
 SAMPLE_RATE = 16000
-# Input quantization shared by all DSCNN_64_SC int8 exports (1s and 2s).
+# Legacy front end: input quantization shared by all DSCNN_64_SC int8 exports (1s and 2s).
 INPUT_SCALE = 0.07683266699314117
 INPUT_ZERO_POINT = 52
+NORM_HEADER = "crest_logmel_norm.h"
+
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import export_logmel_norm_tables as norm_tables  # noqa: E402
+from export_logmel_tables import N_MELS  # noqa: E402
+
+
+@dataclass
+class Frontend:
+    """Which front end to test and its parameters."""
+
+    mode: str = "legacy"  # "nas_v1" or "legacy"
+    training_repo: Path = DEFAULT_TRAINING_REPO
+    nas_repo: Path = DEFAULT_TRAINING_REPO
+    mean: Optional[np.ndarray] = None
+    std: Optional[np.ndarray] = None
+    input_scale: float = INPUT_SCALE
+    input_zero_point: int = INPUT_ZERO_POINT
+    source: Optional[Dict[str, Optional[str]]] = None
+
+    @property
+    def legacy(self) -> bool:
+        """True for the old front end."""
+        return self.mode == "legacy"
+
+    def norm_header(self) -> str:
+        """Text of ``crest_logmel_norm.h`` for this front end (nas_v1 only)."""
+        return norm_tables.render(self.mean, self.std, self.input_scale, self.input_zero_point, self.source or {})
+
+
+def _import_nas(nas_repo: Path):
+    """``nas.data`` from a crest_integration checkout."""
+    if not (nas_repo / "nas" / "data.py").exists():
+        raise FileNotFoundError(f"{nas_repo}/nas/data.py not found (pass --nas-repo)")
+    if str(nas_repo) not in sys.path:
+        sys.path.insert(0, str(nas_repo))
+    from nas import data as nas_data
+
+    return nas_data
 
 
 CHIRALE_SRC = TFLM_SRC
@@ -126,42 +180,61 @@ def synthetic_clips(seconds: float, seed: int = 0) -> Dict[str, np.ndarray]:
     }
 
 
-def wav_clip(path: Path, seconds: float, training_repo: Path) -> np.ndarray:
-    """Load a real clip like the training repo, centre crop/pad, quantize to int16."""
-    sys.path.insert(0, str(training_repo))
-    from training.augment import crop_or_pad
-    from training.dataset import read_waveform
+def wav_clip(path: Path, seconds: float, frontend: Frontend) -> np.ndarray:
+    """Load a real clip with the reference front end's code, centre crop/pad, quantize to int16."""
+    length = int(round(SAMPLE_RATE * seconds))
+    if frontend.legacy:
+        sys.path.insert(0, str(frontend.training_repo))
+        from training.augment import crop_or_pad
+        from training.dataset import read_waveform
 
-    waveform = read_waveform(str(path), SAMPLE_RATE)
-    return to_int16(crop_or_pad(waveform, int(round(SAMPLE_RATE * seconds))))
+        return to_int16(crop_or_pad(read_waveform(str(path), SAMPLE_RATE), length))
+    if length != SAMPLE_RATE:
+        raise ValueError("nas_v1 crops are 1 s")
+    # crops(train=False) yields the eval centre crop (symmetric zero pad for short clips).
+    return to_int16(next(_import_nas(frontend.nas_repo).crops(path, path.name, False)))
 
 
-def reference(pcm: np.ndarray, training_repo: Path) -> np.ndarray:
-    """Training-code log-mel ``(frames, 64)`` for int16 PCM (as ``pcm / 32768``)."""
-    sys.path.insert(0, str(training_repo))
-    from training.features import log_mel
-
-    audio = yaml.safe_load((training_repo / "configs" / "baseline.yaml").read_text())["audio"]
+def reference(pcm: np.ndarray, frontend: Frontend) -> np.ndarray:
+    """Reference float32 log-mel ``(frames, mels)`` for int16 PCM (as ``pcm / 32768``), before normalization."""
     waveform = (pcm.astype(np.float32) / np.float32(32768.0)).astype(np.float32)
-    return log_mel(waveform, audio)[..., 0]
+    if frontend.legacy:
+        sys.path.insert(0, str(frontend.training_repo))
+        from training.features import log_mel
+
+        audio = yaml.safe_load((frontend.training_repo / "configs" / "baseline.yaml").read_text())["audio"]
+        return log_mel(waveform, audio)[..., 0]
+    return _import_nas(frontend.nas_repo).extract(waveform, N_MELS)
 
 
-def reference_int8(log_mel: np.ndarray) -> np.ndarray:
-    """int8 input exactly as ``quantization/validate_int8.py`` computes it."""
-    value = log_mel.astype(np.float32)
-    return np.clip(np.rint(value / INPUT_SCALE) + INPUT_ZERO_POINT, -128, 127).astype(np.int8)
+def reference_int8(log_mel: np.ndarray, frontend: Frontend) -> np.ndarray:
+    """int8 input exactly as the pipeline computes it (``quantization/validate_int8.py``)."""
+    if frontend.legacy:
+        value = log_mel.astype(np.float32)
+        return np.clip(np.rint(value / INPUT_SCALE) + INPUT_ZERO_POINT, -128, 127).astype(np.int8)
+    return norm_tables.reference_int8(log_mel, frontend.mean, frontend.std, frontend.input_scale,
+                                      frontend.input_zero_point)
 
 
-def build_host(bits: int, build_dir: Path, vendored: bool = False) -> Path:
-    """Compile the host harness for a FFT width; return the binary path.
+def build_host(bits: int, build_dir: Path, frontend: Frontend, vendored: bool = False) -> Path:
+    """Compile the host harness for a FFT width and front end; return the binary path.
 
     ``vendored`` builds like a board without Chirale (ESP32): a copy of
     ``sketches/common`` with ``vendor_kissfft`` applied and no TFLM include
-    path, so only the vendored kissfft sources can be used.
+    path, so only the vendored kissfft sources can be used. The nas_v1 build
+    gets its ``crest_logmel_norm.h`` from ``build_dir/norm``.
     """
     build_dir.mkdir(parents=True, exist_ok=True)
-    binary = build_dir / f"host_logmel_q{bits - 1}{'_vendored' if vendored else ''}"
+    tag = "legacy" if frontend.legacy else "nas_v1"
+    binary = build_dir / f"host_logmel_q{bits - 1}_{tag}{'_vendored' if vendored else ''}"
     sources = [str(SCRIPT_DIR / "host_logmel.cpp")]
+    extra = [f"-DCREST_LOGMEL_LEGACY={int(frontend.legacy)}"]
+    includes = []
+    if not frontend.legacy:
+        norm_dir = build_dir / "norm"
+        norm_dir.mkdir(exist_ok=True)
+        (norm_dir / NORM_HEADER).write_text(frontend.norm_header(), encoding="utf-8")
+        includes.append(f"-I{norm_dir}")
     if vendored:
         if bits != 32:
             raise ValueError("vendored kissfft supports q31 only")
@@ -170,11 +243,10 @@ def build_host(bits: int, build_dir: Path, vendored: bool = False) -> Path:
             shutil.rmtree(common)
         shutil.copytree(COMMON_DIR, common)
         vendor_kissfft(common)
-        includes = [f"-I{common}"]
-        extra = ["-DCREST_LOGMEL_VENDORED_KISSFFT=1"]
+        includes.insert(0, f"-I{common}")
+        extra.append("-DCREST_LOGMEL_VENDORED_KISSFFT=1")
     else:
-        includes = [f"-I{COMMON_DIR}", f"-I{TFLM_SRC}"]
-        extra = []
+        includes = [f"-I{COMMON_DIR}", f"-I{TFLM_SRC}", *includes]
         if bits == 16:
             sources.append(str(TFLM_SRC / "tensorflow" / "lite" / "experimental" / "microfrontend" / "lib" / "kiss_fft_int16.cpp"))
     cmd = ["g++", "-O2", "-std=c++17", f"-DCREST_LOGMEL_FFT_BITS={bits}", *extra, *includes,
@@ -191,10 +263,10 @@ def run_host(binary: Path, pcm: np.ndarray) -> Dict[str, np.ndarray]:
         subprocess.run([str(binary), str(pcm_path), str(out_path), str(inv_scale_q24()), str(INPUT_ZERO_POINT)],
                        check=True)
         raw = out_path.read_bytes()
-    frames = int(np.frombuffer(raw[:4], "<i4")[0])
-    count = frames * 64
-    ln = np.frombuffer(raw[4:4 + 4 * count], "<i4").reshape(frames, 64)
-    q = np.frombuffer(raw[4 + 4 * count:4 + 5 * count], np.int8).reshape(frames, 64)
+    frames, mels = (int(v) for v in np.frombuffer(raw[:8], "<i4"))
+    count = frames * mels
+    ln = np.frombuffer(raw[8:8 + 4 * count], "<i4").reshape(frames, mels)
+    q = np.frombuffer(raw[8 + 4 * count:8 + 5 * count], np.int8).reshape(frames, mels)
     return {"ln_q16": ln.copy(), "int8": q.copy()}
 
 
@@ -232,6 +304,7 @@ def compare(ref: np.ndarray, ref_q: np.ndarray, cand: Dict[str, np.ndarray]) -> 
         "int8_diff_fraction": float((q_diff > 0).mean()),
         "int8_max_diff": int(q_diff.max()),
         "values": int(ref.size),
+        "frames": int(ref.shape[0]),
     }
 
 
@@ -264,13 +337,47 @@ def summarize(per_clip: Dict[str, Dict[str, float]]) -> Dict[str, float]:
         "int8_diff_fraction": sum(s["int8_diff_fraction"] * s["values"] for s in per_clip.values()) / values,
         "int8_max_diff": max(s["int8_max_diff"] for s in per_clip.values()),
         "values": values,
+        "frames_per_clip": sorted({s["frames"] for s in per_clip.values()}),
     }
+
+
+def add_frontend_args(parser: argparse.ArgumentParser) -> None:
+    """Front-end selection flags shared with ``run_logmel_golden_board.py``."""
+    parser.add_argument("--frontend", choices=("nas_v1", "legacy"), default="nas_v1")
+    parser.add_argument("--training-repo", type=Path, default=DEFAULT_TRAINING_REPO,
+                        help="Old training repo (legacy front end).")
+    parser.add_argument("--nas-repo", type=Path, default=DEFAULT_TRAINING_REPO,
+                        help="Checkout of the crest_integration branch, containing nas/ (nas_v1).")
+    parser.add_argument("--manifest", type=Path, default=None, help="Feature-cache manifest.json (nas_v1).")
+    parser.add_argument("--model", type=Path, default=None, help="int8 .tflite for the input quantization (nas_v1).")
+    parser.add_argument("--input-scale", type=float, default=None)
+    parser.add_argument("--input-zero-point", type=int, default=None)
+
+
+def frontend_from_args(args: argparse.Namespace) -> Frontend:
+    """Build the :class:`Frontend` from the parsed flags."""
+    if args.frontend == "legacy":
+        return Frontend(mode="legacy", training_repo=args.training_repo)
+    if args.manifest is None:
+        raise SystemExit("--frontend nas_v1 needs --manifest")
+    mean, std = norm_tables.load_stats(args.manifest)
+    if len(mean) != N_MELS:
+        raise SystemExit(f"{args.manifest}: {len(mean)} mel bins, the front-end tables have {N_MELS}")
+    if args.model is not None:
+        scale, zero_point = norm_tables.model_input_quantization(args.model)
+    elif args.input_scale is not None and args.input_zero_point is not None:
+        scale, zero_point = args.input_scale, args.input_zero_point
+    else:
+        raise SystemExit("--frontend nas_v1 needs --model, or --input-scale and --input-zero-point")
+    source = {"manifest": str(args.manifest), "model": str(args.model) if args.model else None}
+    return Frontend(mode="nas_v1", training_repo=args.training_repo, nas_repo=args.nas_repo, mean=mean, std=std,
+                    input_scale=scale, input_zero_point=zero_point, source=source)
 
 
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--training-repo", type=Path, default=DEFAULT_TRAINING_REPO)
+    add_frontend_args(parser)
     parser.add_argument("--seconds", type=float, default=1.0)
     parser.add_argument("--wav", type=Path, nargs="*", default=[], help="Real clips (e.g. UrbanSound8K .wav).")
     parser.add_argument("--bits", type=int, nargs="+", default=[16, 32], choices=[16, 32])
@@ -284,18 +391,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     """Run the golden comparison."""
     args = parse_args()
+    frontend = frontend_from_args(args)
     clips = synthetic_clips(args.seconds)
     for wav in args.wav:
-        clips[f"wav_{wav.stem}"] = wav_clip(wav, args.seconds, args.training_repo)
+        clips[f"wav_{wav.stem}"] = wav_clip(wav, args.seconds, frontend)
     if args.write_header:
         write_clip_header(args.write_header, clips)
         print(f"wrote {args.write_header} ({len(clips)} clips)")
         return 0
 
-    refs = {name: reference(pcm, args.training_repo) for name, pcm in clips.items()}
+    refs = {name: reference(pcm, frontend) for name, pcm in clips.items()}
     candidates: Dict[str, Dict[str, Dict[str, np.ndarray]]] = {}
     for bits in args.bits:
-        binary = build_host(bits, args.build_dir)
+        binary = build_host(bits, args.build_dir, frontend)
         candidates[f"host-q{bits - 1}"] = {name: run_host(binary, pcm) for name, pcm in clips.items()}
     if args.board_dump is not None:
         candidates["board"] = parse_board_dump(args.board_dump)
@@ -306,8 +414,8 @@ def main() -> int:
         for clip, ref in refs.items():
             if clip not in outputs:
                 continue
-            per_clip[clip] = compare(ref, reference_int8(ref), outputs[clip])
-        report[cand_name] = {"per_clip": per_clip, "overall": summarize(per_clip)}
+            per_clip[clip] = compare(ref, reference_int8(ref, frontend), outputs[clip])
+        report[cand_name] = {"frontend": frontend.mode, "per_clip": per_clip, "overall": summarize(per_clip)}
         if "board" in candidates and cand_name == "board":
             # A clip missing on either side fails the check instead of being skipped.
             missing = sorted(set(refs) ^ set(outputs))
@@ -322,13 +430,15 @@ def main() -> int:
                 report[cand_name][f"bit_exact_vs_{host_name}"] = same
 
     for cand_name, data in report.items():
-        print(f"== {cand_name}")
+        print(f"== {cand_name} (frontend {frontend.mode})")
         for clip, s in data["per_clip"].items():
-            print(f"  {clip:18s} max_abs_err={s['max_abs_err']:.5f} mean_abs_err={s['mean_abs_err']:.6f} "
-                  f"int8_diff={s['int8_diff_fraction'] * 100:.3f}% int8_max_diff={s['int8_max_diff']}")
+            print(f"  {clip:18s} frames={s['frames']} max_abs_err={s['max_abs_err']:.5f} "
+                  f"mean_abs_err={s['mean_abs_err']:.6f} int8_diff={s['int8_diff_fraction'] * 100:.3f}% "
+                  f"int8_max_diff={s['int8_max_diff']}")
         o = data["overall"]
-        print(f"  OVERALL            max_abs_err={o['max_abs_err']:.5f} mean_abs_err={o['mean_abs_err']:.6f} "
-              f"int8_diff={o['int8_diff_fraction'] * 100:.3f}% int8_max_diff={o['int8_max_diff']} (n={o['values']})")
+        print(f"  OVERALL            frames={o['frames_per_clip']} max_abs_err={o['max_abs_err']:.5f} "
+              f"mean_abs_err={o['mean_abs_err']:.6f} int8_diff={o['int8_diff_fraction'] * 100:.3f}% "
+              f"int8_max_diff={o['int8_max_diff']} (n={o['values']})")
         for key, value in data.items():
             if key.startswith("bit_exact") or key == "missing_clips":
                 print(f"  {key}: {value}")

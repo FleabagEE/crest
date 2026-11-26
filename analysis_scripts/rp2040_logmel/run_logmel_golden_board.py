@@ -3,7 +3,10 @@
 """Build, flash and run ``sketches/logmel_golden`` on a Nano RP2040 Connect.
 
 Stages the golden sketch with ``sketches/common`` and a generated
-``golden_clips.h`` (the same clips ``golden_logmel.py`` uses), compiles it
+``golden_clips.h`` (the same clips ``golden_logmel.py`` uses) and, for the
+default ``--frontend nas_v1``, ``common/crest_logmel_norm.h`` from
+``--manifest`` and the model's input quantization; ``--frontend legacy``
+compiles with ``CREST_LOGMEL_LEGACY=1``. Compiles it
 with ``CREST_LOGMEL_FFT_BITS``, uploads it through the board's CREST device
 (``--board rp2040`` or ``xiao_esp32s3``; timeout + retries), captures the serial output until ``DONE``, saves it to
 ``results/board_dump_q<bits-1>_<timestamp>.txt``, prints the ``TIMING`` lines
@@ -35,7 +38,8 @@ from crest.microcontrollers.arduino_nano_rp2040 import wait_for_serial_port  # n
 import golden_logmel  # noqa: E402
 
 SKETCH_DIR = REPO_ROOT / "sketches" / "logmel_golden"
-def stage(build_dir: Path, seconds: float, wavs: List[Path], training_repo: Path, vendored: bool = False) -> Path:
+def stage(build_dir: Path, seconds: float, wavs: List[Path], frontend: "golden_logmel.Frontend",
+          vendored: bool = False) -> Path:
     """Stage the golden sketch; return its directory."""
     target = build_dir / "logmel_golden"
     if target.exists():
@@ -45,9 +49,11 @@ def stage(build_dir: Path, seconds: float, wavs: List[Path], training_repo: Path
     shutil.copytree(REPO_ROOT / "sketches" / "common", target / "common")
     if vendored:
         golden_logmel.vendor_kissfft(target / "common")
+    if not frontend.legacy:
+        (target / "common" / golden_logmel.NORM_HEADER).write_text(frontend.norm_header(), encoding="utf-8")
     clips = golden_logmel.synthetic_clips(seconds)
     for wav in wavs:
-        clips[f"wav_{wav.stem}"] = golden_logmel.wav_clip(wav, seconds, training_repo)
+        clips[f"wav_{wav.stem}"] = golden_logmel.wav_clip(wav, seconds, frontend)
     golden_logmel.write_clip_header(target / "golden_clips.h", clips)
     return target
 
@@ -81,7 +87,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--board", choices=("rp2040", "xiao_esp32s3"), default="rp2040")
     parser.add_argument("--seconds", type=float, default=1.0)
     parser.add_argument("--wav", type=Path, nargs="*", default=[])
-    parser.add_argument("--training-repo", type=Path, default=golden_logmel.DEFAULT_TRAINING_REPO)
+    golden_logmel.add_frontend_args(parser)
     parser.add_argument("--timeout-s", type=float, default=300.0)
     parser.add_argument("--compile-only", action="store_true")
     return parser.parse_args()
@@ -95,10 +101,11 @@ def main() -> int:
     esp32 = args.board == "xiao_esp32s3"
     if esp32 and args.bits != 32:
         raise SystemExit("xiao_esp32s3 supports --bits 32 only (vendored q31 kissfft).")
-    build_dir = golden_logmel.DEFAULT_BUILD_DIR / f"golden_{args.board}_q{args.bits - 1}"
+    frontend = golden_logmel.frontend_from_args(args)
+    build_dir = golden_logmel.DEFAULT_BUILD_DIR / f"golden_{args.board}_q{args.bits - 1}_{frontend.mode}"
     device = make_device(args.board, serial_port=args.port)
-    sketch = stage(build_dir, args.seconds, args.wav, args.training_repo, vendored=esp32)
-    defines = {"CREST_LOGMEL_FFT_BITS": args.bits}
+    sketch = stage(build_dir, args.seconds, args.wav, frontend, vendored=esp32)
+    defines = {"CREST_LOGMEL_FFT_BITS": args.bits, "CREST_LOGMEL_LEGACY": int(frontend.legacy)}
     if esp32:
         defines["CREST_LOGMEL_VENDORED_KISSFFT"] = 1
     result = arduino_base.compile_sketch(sketch_path=sketch, fqbn=device.spec.fqbn, build_defines=defines,
@@ -117,15 +124,22 @@ def main() -> int:
     lines = capture(args.port, args.timeout_s)
     golden_logmel.DEFAULT_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     prefix = "" if args.board == "rp2040" else f"{args.board}_"
-    dump = golden_logmel.DEFAULT_RESULTS_DIR / f"{prefix}board_dump_q{args.bits - 1}_{datetime.now():%Y%m%d_%H%M%S}.txt"
+    tag = "" if frontend.legacy else "nas_v1_"
+    dump = golden_logmel.DEFAULT_RESULTS_DIR / f"{prefix}board_dump_{tag}q{args.bits - 1}_{datetime.now():%Y%m%d_%H%M%S}.txt"
     dump.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
         if line.startswith(("INFO", "TIMING", "ERROR", "DONE")):
             print(line)
     print(f"dump: {dump} ({len(lines)} lines)")
     cmd = [sys.executable, str(SCRIPT_DIR / "golden_logmel.py"), "--board-dump", str(dump), "--bits", str(args.bits),
-           "--seconds", str(args.seconds), "--training-repo", str(args.training_repo),
-           "--json", str(dump.with_suffix(".json"))]
+           "--seconds", str(args.seconds), "--frontend", args.frontend, "--training-repo", str(args.training_repo),
+           "--nas-repo", str(args.nas_repo), "--json", str(dump.with_suffix(".json"))]
+    if args.manifest is not None:
+        cmd += ["--manifest", str(args.manifest)]
+    if args.model is not None:
+        cmd += ["--model", str(args.model)]
+    elif args.input_scale is not None:
+        cmd += ["--input-scale", repr(args.input_scale), "--input-zero-point", str(args.input_zero_point)]
     if args.wav:
         # One --wav with all paths: argparse replaces the list on a repeated flag.
         cmd += ["--wav", *(str(wav) for wav in args.wav)]

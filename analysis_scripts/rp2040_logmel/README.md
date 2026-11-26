@@ -12,8 +12,31 @@ matching the course-project training front end
 bins (`librosa.filters.mel(..., htk=False, norm='slaney')`),
 `ln(max(mel, 1e-6))`, then int8 with `rint` like `quantization/validate_int8.py`.
 
-**Hardware requirement:** none for the host scripts; a Nano RP2040 Connect for
-`run_logmel_golden_board.py`.
+## Two front ends
+
+- **NAS v1 (default):** embedded-systme-project `nas/data.py` on the
+  `crest_integration` branch. librosa `center=True` with
+  `pad_mode="constant"`: the window is zero-padded by 200 samples (half a
+  frame) on each side, so 1 s gives 101 frames (1 + n / 160). The int8 input
+  is the per-mel z-score `(ln - mean[m]) / (std[m] + 1e-8)` with the feature
+  cache's `manifest.json` statistics, quantized with the model's input scale
+  and zero point. The normalization and quantization are one affine map per mel
+  bin, folded into `crest_logmel::quantize(ln_q16, mel)` through
+  `crest_logmel_norm.h`, which
+  [`export_logmel_norm_tables.py`](export_logmel_norm_tables.py) generates per
+  model (`--manifest`, and `--model` or `--input-scale` / `--input-zero-point`).
+- **Legacy (`-DCREST_LOGMEL_LEGACY=1`):** the old `training/features.py`
+  `log_mel`: no centering (98 frames per 1 s), no normalization, one global
+  scale and zero point. Bit-exact with the code before the NAS v1 change.
+
+Padding with zeros and framing as before equals librosa's centered STFT
+exactly: the 400-sample Hann sits at offsets 56-455 of librosa's 512-sample
+frame, so frame t covers samples [160t - 200, 160t + 200) either way, and the
+FFT offset only changes the phase. (Checked in float64 on the 10 golden clips:
+worst log difference 7e-13, 64 and 128 mels.)
+
+**Hardware requirement:** none for the host scripts; a Nano RP2040 Connect or
+XIAO ESP32-S3 for `run_logmel_golden_board.py`.
 
 - [`export_logmel_tables.py`](export_logmel_tables.py) regenerates
   [`../../sketches/common/crest_logmel_tables.h`](../../sketches/common/crest_logmel_tables.h)
@@ -23,9 +46,11 @@ bins (`librosa.filters.mel(..., htk=False, norm='slaney')`),
   is the header-only front end. It uses a kissfft fixed-point real FFT,
   `CREST_LOGMEL_FFT_BITS` 32 (q31, default for the golden sketch) or 16 (q15).
 - [`golden_logmel.py`](golden_logmel.py) compares the host build (g++) and,
-  with `--board-dump`, the board against the training code's `log_mel`. It
-  reports max/mean absolute log-mel error and the fraction of int8 values
-  that differ. Add real clips with `--wav`.
+  with `--board-dump`, the board against the reference front end
+  (`--frontend nas_v1`: `nas.data.crops` / `extract` from `--nas-repo` plus
+  the `--manifest` normalization; `--frontend legacy`: the training code's
+  `log_mel`). It reports frames per clip, max/mean absolute log-mel error and
+  the fraction of int8 values that differ. Add real clips with `--wav`.
 - [`run_logmel_golden_board.py`](run_logmel_golden_board.py) stages, flashes
   and runs [`../../sketches/logmel_golden`](../../sketches/logmel_golden).
   It dumps every frame, checks bit-exactness against the host build, and
@@ -41,8 +66,18 @@ Results (2026-10-28, five synthetic 1 s clips):
 q31 timing on the RP2040 (125 MHz, PCM in RAM): 4.63 ms per frame (one 10 ms
 hop), 460.5 ms for a 1 s window in batch, 930.4 ms for 2 s.
 
+The table and timing above are for the legacy front end.
+
 ```bash
 python analysis_scripts/rp2040_logmel/export_logmel_tables.py
-python analysis_scripts/rp2040_logmel/golden_logmel.py [--wav clip1.wav ...]
-python analysis_scripts/rp2040_logmel/run_logmel_golden_board.py --port /dev/ttyACM0
+# NAS v1 (needs a crest_integration checkout, e.g. git archive origin/crest_integration nas | tar -x -C <dir>):
+python analysis_scripts/rp2040_logmel/golden_logmel.py --nas-repo <dir> --manifest manifest.json \
+  --model model_int8.tflite [--wav clip1.wav ...]
+python analysis_scripts/rp2040_logmel/run_logmel_golden_board.py --port /dev/ttyACM0 \
+  --nas-repo <dir> --manifest manifest.json --model model_int8.tflite [--board xiao_esp32s3]
+# Legacy:
+python analysis_scripts/rp2040_logmel/golden_logmel.py --frontend legacy [--wav clip1.wav ...]
 ```
+
+`test/test_rp2040_logmel.py` runs the nas_v1 reference test only when
+`CREST_NAS_REPO` points at a crest_integration checkout.
