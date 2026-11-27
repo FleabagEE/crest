@@ -52,17 +52,39 @@ def load_stats(manifest: Path) -> Tuple[np.ndarray, np.ndarray]:
     return mean, std
 
 
+def _tflite_schema():
+    """TensorFlow's generated flatbuffer schema, loaded by path.
+
+    Importing it through the ``tensorflow`` package would initialize the TF
+    runtime, which loads the system libstdc++ on some hosts and then breaks a
+    later scipy import (CXXABI_1.3.15). The schema module only needs
+    ``flatbuffers``.
+    """
+    import importlib.util
+
+    spec = importlib.util.find_spec("tensorflow")
+    if spec is None or not spec.submodule_search_locations:
+        raise ImportError("tensorflow is needed for its .tflite schema")
+    path = Path(list(spec.submodule_search_locations)[0]) / "lite" / "python" / "schema_py_generated.py"
+    module_spec = importlib.util.spec_from_file_location("crest_tflite_schema", path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
 def model_input_quantization(model: Path) -> Tuple[float, int]:
-    """Input ``(scale, zero_point)`` of an int8 ``.tflite``."""
-    try:
-        from ai_edge_litert.interpreter import Interpreter
-    except ImportError:
-        from tensorflow.lite.python.interpreter import Interpreter
-    detail = Interpreter(model_path=str(model)).get_input_details()[0]
-    scale, zero_point = detail["quantization"]
-    if detail["dtype"] != np.int8 or not scale > 0:
-        raise ValueError(f"{model}: input is not int8-quantized ({detail['dtype']}, scale {scale})")
-    return float(scale), int(zero_point)
+    """Input ``(scale, zero_point)`` of an int8 ``.tflite``, read from the flatbuffer."""
+    schema = _tflite_schema()
+    m = schema.Model.GetRootAsModel(model.read_bytes(), 0)
+    graph = m.Subgraphs(0)
+    tensor = graph.Tensors(graph.Inputs(0))
+    q = tensor.Quantization()
+    if tensor.Type() != schema.TensorType.INT8 or q is None or q.ScaleLength() != 1:
+        raise ValueError(f"{model}: input is not per-tensor int8-quantized")
+    scale, zero_point = float(q.Scale(0)), int(q.ZeroPoint(0))
+    if not scale > 0:
+        raise ValueError(f"{model}: invalid input scale {scale}")
+    return scale, zero_point
 
 
 def affine(mean: np.ndarray, std: np.ndarray, scale: float, zero_point: int) -> Tuple[np.ndarray, np.ndarray]:
