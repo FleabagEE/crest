@@ -169,3 +169,23 @@ python analysis_scripts/energy/prepare_power_firmware.py --upload rp2040_inferen
    yet), fall back to the datasheet; the report lists the source of every
    value. `nina_for_selection` in `board_power_measured.yaml` picks which
    RP2040 NINA state the selection uses.
+
+## Energy for the NAS hardware worker
+
+[`../../src/crest/worker_energy.py`](../../src/crest/worker_energy.py) gives
+the worker one call per measured model:
+
+```python
+from crest.worker_energy import energy_per_window_mj
+
+e = energy_per_window_mj("ESP32-S3", t_inference_s=0.0329, L_s=1.0, S_s=1.0)  # mel_bins=64, threads=1
+e.energy_mj, e.energy_mj_low, e.energy_mj_high, e.energy_source  # midpoint for Optuna, range to log
+```
+
+It calls `estimate_energy.estimate()` itself, so the formula, the streaming
+log-mel duty and the feasibility rules exist only here. Missing data raises
+`MissingLogmelTiming` / `UnknownBoard`, which it never reports as 0 mJ. Timing
+that can't keep up with the stride raises `InfeasibleTiming`.
+`power_source="measured"` reads `board_power_measured.yaml`. `energy_source` is
+`measured` only when every power value used was measured; otherwise it is
+`estimated`. Each `preprocessing.yaml` entry states its `mel_bins`.

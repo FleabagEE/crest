@@ -20,12 +20,17 @@
 # the old front end's numbers under `legacy` (CREST_LOGMEL_LEGACY=1: 98
 # frames per 1 s, no normalization); load_preprocessing() reads only
 # frame_s / window_s, so `legacy` is informational.
+#
+# mel_bins: the number of mel bins each entry was measured with. Every entry
+# so far is 64-mel; src/crest/worker_energy.py refuses other mel counts
+# instead of reusing a 64-mel timing.
 
 hop_s: 0.010
 
 boards:
   rp2040:
     threads_1:
+      mel_bins: 64
       frame_s: 0.004611
       window_s:
         1: 0.474591
@@ -58,12 +63,14 @@ boards:
     # samples (median of 500, dominated by Python/numpy call overhead);
     # windows = medians of 50.
     threads_1:
+      mel_bins: 64
       frame_s: 0.0003112
       window_s:
         1: 0.0055482
         2: 0.0118071
       source: training repo log_mel (numpy), 1 BLAS thread
     threads_4:
+      mel_bins: 64
       frame_s: 0.0003115
       window_s:
         1: 0.0055205
@@ -71,6 +78,7 @@ boards:
       source: training repo log_mel (numpy), 4 BLAS threads
   esp32s3:
     threads_1:
+      mel_bins: 64
       frame_s: 0.000624
       window_s:
         1: 0.064692
