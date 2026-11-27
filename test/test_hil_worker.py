@@ -243,6 +243,42 @@ class WorkerMockTests(unittest.TestCase):
         self.assertAlmostEqual(float(r["inference_latency_ms"]), 12.5)
 
 
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (sample models)")
+class BuildCacheStagingTests(unittest.TestCase):
+    """MCU trials restage into one candidate dir and keep arduino-cli's build path."""
+
+    def test_restage_keeps_build_dir_and_replaces_sources(self):
+        stage = hb._load(hb.BENCH_DIR / "stage_tflite_candidate.py", "crest_stage_tflite_candidate")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            backend = hb.McuBackend("RP2040", build_cache=tmp / "cache")
+            first = tmp / "t1"
+            first.mkdir()
+            cand = backend._stage(hb.Trial("RP2040", 1, "a", SAMPLE / "trial_001_dummy.tflite", {}, first), stage)
+            self.assertEqual(cand, tmp / "cache" / "rp2040" / hb.CANDIDATE_NAME)
+            (cand / ".arduino-build" / "x").mkdir(parents=True)
+            (cand / ".arduino-build" / "x" / "lib.o").write_bytes(b"cached")
+            (cand / "stale_from_previous_trial.txt").write_text("old")
+            second = tmp / "t2"
+            second.mkdir()
+            other = ROOT / "models" / "rp2040_bench" / "DSCNN_64_DW_5_1s_int8" / "g_model.tflite"
+            model = other if other.exists() else SAMPLE / "trial_002_dummy.tflite"
+            again = backend._stage(hb.Trial("RP2040", 2, "b", model, {}, second), stage)
+            self.assertEqual(again, cand)
+            self.assertEqual((cand / ".arduino-build" / "x" / "lib.o").read_bytes(), b"cached")
+            self.assertFalse((cand / "stale_from_previous_trial.txt").exists())
+            self.assertEqual((cand / "g_model.tflite").read_bytes(), model.read_bytes())
+            self.assertTrue((cand / f"{hb.CANDIDATE_NAME}.ino").exists())
+            self.assertTrue((second / "rp2040_candidate.json").exists())
+
+    def test_no_build_cache_uses_a_fresh_trial_dir(self):
+        stage = hb._load(hb.BENCH_DIR / "stage_tflite_candidate.py", "crest_stage_tflite_candidate")
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = hb.McuBackend("ESP32-S3", build_cache=None)
+            cand = backend._stage(hb.Trial("ESP32-S3", 1, "a", SAMPLE / "trial_002_dummy.tflite", {}, Path(tmp)), stage)
+            self.assertEqual(cand, Path(tmp) / "xiao_esp32s3_candidate")
+
+
 class OperatorSetTests(unittest.TestCase):
     """The worker's op sets must match what the sketch registers."""
 

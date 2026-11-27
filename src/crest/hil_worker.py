@@ -272,9 +272,10 @@ def build_backends(args: argparse.Namespace) -> Dict[str, hb.Backend]:
         script = yaml.safe_load(text)
         mock = hb.MockBackend(script)
         return {p: mock for p in PLATFORMS}
+    cache = None if args.no_build_cache else args.build_cache
     backends: Dict[str, hb.Backend] = {
-        "RP2040": hb.McuBackend("RP2040", port=args.rp2040_port),
-        "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port),
+        "RP2040": hb.McuBackend("RP2040", port=args.rp2040_port, build_cache=cache),
+        "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port, build_cache=cache),
     }
     if args.pi_host:
         backends["Pi4"] = hb.Pi4Backend(args.pi_host, user=args.pi_user, python=args.pi_python)
@@ -296,6 +297,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--pi-host", default=None)
     parser.add_argument("--pi-user", default=None)
     parser.add_argument("--pi-python", default="crest-litert/bin/python")
+    parser.add_argument("--build-cache", type=Path, default=hb.DEFAULT_BUILD_CACHE,
+                        help="Persistent MCU build directory reused across trials and runs "
+                             "(default: analysis_scripts/hil_worker/results/build_cache).")
+    parser.add_argument("--no-build-cache", action="store_true",
+                        help="Stage and build every MCU trial in a fresh directory (slower; for comparison).")
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--poll-s", type=float, default=2.0)

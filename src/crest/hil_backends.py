@@ -15,7 +15,13 @@ Log-mel time and energy are added later by
   ``analysis_scripts/rp2040_latency_bench/stage_tflite_candidate.py`` and runs
   ``run_rp2040_latency_bench.py`` once per arena size. The arena grows on
   ``arena_too_small`` up to the RAM limit; the ESP32-S3 then falls back to a
-  PSRAM arena.
+  PSRAM arena. Every trial is staged into ONE persistent candidate directory
+  per board (``build_cache``), so arduino-cli keeps its build path
+  (``<candidate>/.arduino-build/<fqbn>_<flags hash>``). The core and the
+  TFLM / Chirale library objects are reused, and only the restaged sketch and
+  ``model.cc`` recompile. The compile flags (run counts, board options) are the
+  same for every trial; a flag change gets its own build path.
+  ``build_cache=None`` restores a fresh directory per trial.
 - :class:`Pi4Backend` copies the model to the Pi and times it with the Pi
   bench's ``bench_one`` at 1 thread, after checking the ``performance``
   governor (it never changes it).
@@ -30,7 +36,9 @@ Failure reasons (guide section 5): ``ram_limit``, ``flash_limit``,
 from __future__ import annotations
 
 import argparse
+import fcntl
 import importlib.util
+import re
 import math
 import shutil
 import statistics
@@ -63,6 +71,8 @@ RP2040_RAM_CAP = 225_000          # CREST max_ram_bytes
 ESP32_INTERNAL_MAX_KB = 232       # dram0 link limit with the 14-op sketch (memory.md 17d)
 ESP32_PSRAM_MAX_KB = 4096
 PESSIMISTIC_MAC_PER_S = 1.0e6
+DEFAULT_BUILD_CACHE = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results" / "build_cache"
+CANDIDATE_NAME = "crest_candidate"  # constant, so the .ino name and the build path stay the same
 
 
 @dataclass
@@ -141,7 +151,8 @@ class Backend:
 class McuBackend(Backend):
     """Nano RP2040 Connect or XIAO ESP32-S3 through the latency bench."""
 
-    def __init__(self, platform: str, port: Optional[str] = None, arena_step_kb: Optional[int] = None):
+    def __init__(self, platform: str, port: Optional[str] = None, arena_step_kb: Optional[int] = None,
+                 build_cache: Optional[Path] = DEFAULT_BUILD_CACHE):
         if platform not in USB_IDS:
             raise ValueError(f"not an MCU platform: {platform}")
         self.platform = platform
@@ -149,6 +160,7 @@ class McuBackend(Backend):
         self.board = "rp2040" if platform == "RP2040" else "xiao_esp32s3"
         self.supported = RP2040_OPS if platform == "RP2040" else ESP32_OPS
         self.arena_step_kb = arena_step_kb or (8 if platform == "RP2040" else 32)
+        self.build_cache = Path(build_cache) if build_cache is not None else None
 
     def _start_arena_kb(self, estimate: int) -> int:
         if self.platform == "RP2040":
@@ -167,13 +179,35 @@ class McuBackend(Backend):
                "--serial-timeout-s", str(timeout), "--output", str(output), "--board", self.board,
                "--arena-memory", memory]
         log = output.with_suffix(".log")
+        started = time.monotonic()
         with log.open("w", encoding="utf-8") as handle:
             subprocess.run(cmd, cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        wall_s = time.monotonic() - started
         if not output.exists():
-            return {"status": "infeasible", "reason": "no_results_file", "path": str(output), "log": str(log)}
+            return {"status": "infeasible", "reason": "no_results_file", "path": str(output), "log": str(log),
+                    "wall_s": wall_s}
         parsed = bench.parse_results_file(output)
-        parsed["log"] = str(log)
+        upload = re.findall(r"upload_s=([0-9.]+)", output.read_text(encoding="utf-8"))
+        parsed.update(log=str(log), wall_s=wall_s, upload_s=float(upload[-1]) if upload else None)
         return parsed
+
+    def _stage(self, trial: Trial, stage: ModuleType) -> Path:
+        """Stage the trial's model into the persistent candidate dir (or a fresh per-trial one)."""
+        if self.build_cache is None:
+            candidate = trial.workdir / f"{self.board}_candidate"
+            if candidate.exists():
+                shutil.rmtree(candidate)
+        else:
+            candidate = self.build_cache / self.board / CANDIDATE_NAME
+            candidate.mkdir(parents=True, exist_ok=True)
+            # Drop the previous trial's sources, keep arduino-cli's build path.
+            for item in candidate.iterdir():
+                if item.name == ".arduino-build":
+                    continue
+                shutil.rmtree(item) if item.is_dir() else item.unlink()
+        stage.stage(trial.model_path, candidate)
+        shutil.copyfile(candidate / "candidate.json", trial.workdir / f"{self.board}_candidate.json")
+        return candidate
 
     def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
         unsupported = sorted(model_ops(trial.model_path) - self.supported)
@@ -183,12 +217,19 @@ class McuBackend(Backend):
         if not port:
             return BoardResult("error", "connection_error",
                                details={"error": f"no {self.platform} serial port (USB {':'.join(USB_IDS[self.platform])})"})
+        if self.build_cache is None:
+            return self._measure(trial, runs, warmup, port)
+        lock_path = self.build_cache / f"{self.board}.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+") as handle:
+            # One user of the board's build cache at a time (two workers must not share it).
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            return self._measure(trial, runs, warmup, port)
+
+    def _measure(self, trial: Trial, runs: int, warmup: int, port: str) -> BoardResult:
         stage = _load(BENCH_DIR / "stage_tflite_candidate.py", "crest_stage_tflite_candidate")
         analyze = _load(BENCH_DIR / "analyze_tflite_memory.py", "crest_analyze_tflite_memory")
-        candidate = trial.workdir / f"{self.board}_candidate"
-        if candidate.exists():
-            shutil.rmtree(candidate)
-        stage.stage(trial.model_path, candidate)
+        candidate = self._stage(trial, stage)
         info = analyze.analyze_tflite(candidate)
         out_dir = trial.workdir / "bench"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -201,7 +242,8 @@ class McuBackend(Backend):
             memory, arena_kb = plans.pop(0)
             while True:
                 result = self._attempt(candidate, info, arena_kb, memory, runs, warmup, port, out_dir)
-                attempts.append({k: result.get(k) for k in ("status", "reason", "path", "arena_used_bytes")}
+                attempts.append({k: result.get(k) for k in ("status", "reason", "path", "arena_used_bytes", "wall_s",
+                                                            "upload_s")}
                                 | {"arena_kb": arena_kb, "memory": memory})
                 if result.get("reason") == "arena_too_small" and arena_kb + self.arena_step_kb <= largest[memory]:
                     arena_kb += self.arena_step_kb
@@ -211,7 +253,8 @@ class McuBackend(Backend):
             if memory_failure and self.platform == "ESP32-S3" and memory == "internal_sram":
                 plans.append(("psram", ESP32_INTERNAL_MAX_KB))
         details = {"attempts": attempts, "arena_estimate_bytes": info["arena_estimate_bytes"],
-                   "total_macs": info["total_macs"], "port": port}
+                   "total_macs": info["total_macs"], "port": port,
+                   "build_cache": str(self.build_cache) if self.build_cache is not None else None}
         reason = result.get("reason")
         if result.get("status") == "ok":
             samples = [float(v) for v in result.get("invoke_us") or []]
