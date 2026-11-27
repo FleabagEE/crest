@@ -1,0 +1,283 @@
+# Copyright (c) 2026 UCLA Networked & Embedded Systems Laboratory
+# SPDX-License-Identifier: BSD-3-Clause
+"""Mock-board tests of the NAS hardware worker against the host's own protocol.
+
+Needs a checkout (or ``git archive``) of the course repo's ``crest_integration``
+branch: ``CREST_NAS_REPO`` (with ``nas/protocol.py`` and
+``deployment/sample_64/``). A small host simulator publishes rows the way
+``deployment/sample_64/publish.py`` does, using the host's ``Report``.
+"""
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+import yaml
+
+from crest import hil_backends as hb
+from crest import hil_worker as hw
+from crest import nas_protocol
+from crest.worker_results import DISCARDED_REPLACED, DISCARDED_STALE, WRITTEN
+
+ROOT = Path(__file__).resolve().parents[1]
+NAS_REPO = Path(os.environ.get("CREST_NAS_REPO", "/nonexistent"))
+SAMPLE = NAS_REPO / "deployment" / "sample_64"
+HAVE_NAS = (NAS_REPO / "nas" / "protocol.py").exists() and (SAMPLE / "trial_001_config.json").exists()
+
+
+class Host:
+    """Minimal host side: publish, time out, restart and finalize rows like publish.py."""
+
+    def __init__(self, folder: Path, protocol):
+        self.folder, self.p = folder, protocol
+        self.run_id = str(uuid.uuid4())
+        folder.mkdir(parents=True, exist_ok=True)
+        config = yaml.safe_load((SAMPLE / "config.txt").read_text())
+        config["run_id"] = self.run_id
+        (folder / "config.txt").write_text(yaml.safe_dump(config, sort_keys=False))
+        (folder / "features_64").mkdir()
+        shutil.copyfile(SAMPLE / "features_64" / "manifest.json", folder / "features_64" / "manifest.json")
+        with (SAMPLE / "report.csv").open(newline="") as handle:
+            import csv
+            self.template = next(csv.DictReader(handle))
+        self.report = protocol.Report(folder, self.run_id)
+
+    def rows(self):
+        return self.report.read()
+
+    def publish(self, number: int, platform: str, sample_trial: int = 1, attempt: str = None, write_files=True):
+        """New active/pending row, then the dummy model and JSON (the host's order)."""
+        attempt = attempt or str(uuid.uuid4())
+        request = json.loads((SAMPLE / f"trial_{sample_trial:03}_config.json").read_text())
+        request.update(run_id=self.run_id, trial_num=number, attempt_id=attempt, platform=platform)
+        row = {**self.template, **self.p.fields(dict(
+            run_id=self.run_id, trial_num=number, attempt_id=attempt, platform=platform, study_id=platform,
+            model_hash=request["dummy_sha256"]))}
+        self.report.change(number, None, row)
+        if write_files:
+            self.write_files(number, request, sample_trial)
+        return row, request
+
+    def write_files(self, number, request, sample_trial=1):
+        base = f"trial_{number:03}"
+        shutil.copyfile(SAMPLE / f"trial_{sample_trial:03}_dummy.tflite", self.folder / f"{base}_dummy.tflite")
+        self.p.write_json(self.folder / f"{base}_config.json", request)
+
+    def timeout(self, row):
+        """The host's own timeout write (Report.wait after its deadline)."""
+        return self.report.measurement(row, dict(measurement_status="error", measurement_failure_reason="timeout"))
+
+    def restart(self, number, platform, sample_trial=1):
+        """Resume: same trial number, new attempt ID, fresh pending row and files."""
+        current = self.rows()[number - 1]
+        attempt = str(uuid.uuid4())
+        request = json.loads((SAMPLE / f"trial_{sample_trial:03}_config.json").read_text())
+        request.update(run_id=self.run_id, trial_num=number, attempt_id=attempt, platform=platform)
+        hw_blank = {k: "" for k in self.p.HW}
+        new = {**current, **hw_blank, "measurement_status": "pending", "attempt_id": attempt,
+               "restart_count": str(int(current["restart_count"] or 0) + 1)}
+        self.report.change(number, current, new)
+        self.write_files(number, request, sample_trial)
+        return new
+
+    def finalize(self, number):
+        current = self.rows()[number - 1]
+        final = {**current, **self.p.fields(dict(trial_status="finalized", training_status="error",
+                                                 training_failure_reason="measurement_only_sample"))}
+        self.report.change(number, current, final)
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (crest_integration checkout with deployment/sample_64)")
+class WorkerMockTests(unittest.TestCase):
+    """Valid, infeasible (latency, RAM), error, timeout + late result, restart."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = nas_protocol.load_protocol(NAS_REPO / "nas" / "protocol.py")
+        self.host = Host(Path(self.tmp.name) / "run", self.p)
+        self.script = {}
+        self.hook = None
+        self.mock = hb.MockBackend(self.script, on_measure=lambda trial: self.hook and self.hook(trial))
+        self.worker = hw.Worker(self.host.folder, self.p, {p: self.mock for p in hw.PLATFORMS},
+                                Path(self.tmp.name) / "work", runs=10, warmup=3)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def row(self, number):
+        return self.host.rows()[number - 1]
+
+    def test_schema_is_the_hosts(self):
+        """The worker writes only the host's hardware columns."""
+        self.assertEqual(self.p.HW[0], "measurement_status")
+        self.assertIn("energy_source", self.p.HW)
+        fields, _ = hw.hardware_fields(hb.BoardResult("error", "connection_error"), None, 1.0)
+        self.assertEqual(set(fields), set(self.p.HW))
+
+    def test_scenarios_in_one_run(self):
+        """Six trials in one run folder, in the host's order, each finalized before the next."""
+        # 1. valid (ESP32-S3: 64.7 ms log-mel + 30 ms)
+        self.script["trial:1"] = {"inference_ms": 30.0}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+        r = self.row(1)
+        self.assertEqual((r["measurement_status"], r["RAM_pass"], r["energy_source"]), ("valid", "1", "estimated"))
+        self.assertAlmostEqual(float(r["latency_ms"]), float(r["logmel_latency_ms"]) + 30.0, places=6)
+        self.assertGreater(float(r["energy_mj"]), 0)
+        self.assertTrue(self.p.feasible(r, yaml.safe_load((self.host.folder / "config.txt").read_text())["settings"]))
+        self.host.finalize(1)
+
+        # 2. infeasible: latency (RP2040: 474.6 + 700 ms > 1000 ms); latency fields still filled
+        self.script["trial:2"] = {"inference_ms": 700.0}
+        self.host.publish(2, "RP2040")
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+        r = self.row(2)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"], r["RAM_pass"]),
+                         ("infeasible", "latency_limit", "1"))
+        self.assertGreater(float(r["latency_ms"]), 1000.0)
+        self.assertEqual(r["energy_mj"], "")
+        self.host.finalize(2)
+
+        # 3. infeasible: RAM
+        self.script["trial:3"] = {"ram_pass": False, "flash_bytes": 400000}
+        self.host.publish(3, "RP2040")
+        self.worker.poll_once()
+        r = self.row(3)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"], r["RAM_pass"], r["latency_ms"]),
+                         ("infeasible", "ram_limit", "0", ""))
+        self.host.finalize(3)
+
+        # 4. error (board disconnected)
+        self.script["trial:4"] = {"error": "connection_error"}
+        self.host.publish(4, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        r = self.row(4)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"], r["RAM_pass"], r["energy_mj"]),
+                         ("error", "connection_error", "", ""))
+        self.host.finalize(4)
+
+        # 5. host times out while the worker measures; the late result is discarded
+        row5, _ = self.host.publish(5, "Pi4", sample_trial=3)
+        self.script["trial:5"] = {"inference_ms": 1.0}
+        self.hook = lambda trial: self.host.timeout(row5) if trial.trial_num == 5 else None
+        self.assertEqual(self.worker.poll_once().outcome, DISCARDED_STALE)
+        r = self.row(5)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"], r["latency_ms"]),
+                         ("error", "timeout", ""))
+        self.assertIsNone(self.worker.poll_once())  # terminal: nothing to do
+        self.host.finalize(5)
+
+        # 6. restart with a new attempt ID mid-measurement: old result discarded, new attempt measured
+        row6, _ = self.host.publish(6, "ESP32-S3", sample_trial=2)
+        self.script["trial:6"] = {"inference_ms": 40.0}
+        restarted = {}
+        self.hook = lambda trial: restarted.setdefault("row", self.host.restart(6, "ESP32-S3", sample_trial=2)) \
+            if trial.attempt_id == row6["attempt_id"] else None
+        self.assertEqual(self.worker.poll_once().outcome, DISCARDED_REPLACED)
+        self.assertEqual(self.row(6)["measurement_status"], "pending")
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+        r = self.row(6)
+        self.assertEqual((r["attempt_id"], r["measurement_status"], r["restart_count"]),
+                         (restarted["row"]["attempt_id"], "valid", "1"))
+        self.assertEqual([t.attempt_id for t in self.mock.calls[-2:]], [row6["attempt_id"], r["attempt_id"]])
+        self.host.finalize(6)
+
+        # Earlier rows were never touched again; every row has a terminal status.
+        statuses = [x["measurement_status"] for x in self.host.rows()]
+        self.assertEqual(statuses, ["valid", "infeasible", "infeasible", "error", "error", "valid"])
+        events = [json.loads(line)["event"] for line in self.worker.journal.read_text().splitlines()]
+        self.assertEqual(events.count("measure_done"), 7)
+
+    def test_waits_for_files_and_matching_identity(self):
+        """No benchmark until the JSON/model exist and agree with the row."""
+        self.script["default"] = {"inference_ms": 30.0}
+        row, request = self.host.publish(1, "ESP32-S3", sample_trial=2, write_files=False)
+        self.assertIsNone(self.worker.poll_once())  # files missing
+        stale = dict(request, attempt_id="old-attempt")
+        self.host.write_files(1, stale, sample_trial=2)
+        self.assertIsNone(self.worker.poll_once())  # attempt mismatch
+        self.host.write_files(1, request, sample_trial=2)
+        (self.host.folder / "trial_001_dummy.tflite").write_bytes(b"partial")
+        self.assertIsNone(self.worker.poll_once())  # hash mismatch (partial sync)
+        self.assertEqual(self.mock.calls, [])
+        self.host.write_files(1, request, sample_trial=2)
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+        self.assertEqual(len(self.mock.calls), 1)
+        self.assertIsNone(self.worker.poll_once())  # measured once only
+
+    def test_norm_header_from_the_trial_model(self):
+        """The trial's crest_logmel_norm.h uses the model's input quantization, checked against the JSON."""
+        self.script["default"] = {"inference_ms": 30.0}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        (header,) = list(self.worker.workdir.glob("trial_001_*/crest_logmel_norm.h"))
+        text = header.read_text()
+        self.assertIn("input scale 0.025071043521165848, zero point -22", text)
+        self.assertIn("#define CREST_LOGMEL_NORM_NUM_MELS 64", text)
+
+    def test_input_quantization_mismatch_is_an_error(self):
+        """A request whose input quantization differs from its model is not measured as valid."""
+        self.script["default"] = {"inference_ms": 30.0}
+        row, request = self.host.publish(1, "ESP32-S3", sample_trial=2, write_files=False)
+        request["input_quantization"] = {"scale": 0.5, "zero_point": 0}
+        self.host.write_files(1, request, sample_trial=2)
+        self.worker.poll_once()
+        r = self.row(1)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("error", "request_mismatch"))
+        self.assertEqual(self.mock.calls, [])
+
+    def test_cli_mock_mode(self):
+        """python -m crest.hil_worker RUN --mock SCRIPT, one measurement."""
+        script = Path(self.tmp.name) / "mock.yaml"
+        script.write_text(yaml.safe_dump({"default": {"inference_ms": 12.5}}))
+        self.host.publish(1, "Pi4", sample_trial=3)
+        hw.main([str(self.host.folder), "--protocol", str(NAS_REPO / "nas" / "protocol.py"), "--mock", str(script),
+                 "--workdir", str(Path(self.tmp.name) / "cli_work"), "--max-measurements", "1", "--poll-s", "0.05"])
+        r = self.row(1)
+        self.assertEqual(r["measurement_status"], "valid")
+        self.assertAlmostEqual(float(r["inference_latency_ms"]), 12.5)
+
+
+class OperatorSetTests(unittest.TestCase):
+    """The worker's op sets must match what the sketch registers."""
+
+    def test_esp32_ops_match_sketch_resolver(self):
+        text = (ROOT / "sketches" / "crest_inference_latency.ino").read_text()
+        block = text.split("#if defined(ARDUINO_ARCH_ESP32)\n  // Every op used", 1)[1].split("#else", 1)[0]
+        names = re.findall(r"resolver\.Add(\w+)\(\)", block)
+        count = int(re.search(r"MicroMutableOpResolver<(\d+)>", block).group(1))
+        to_op = {"Add": "ADD", "Conv2D": "CONV_2D", "DepthwiseConv2D": "DEPTHWISE_CONV_2D",
+                 "FullyConnected": "FULLY_CONNECTED", "MaxPool2D": "MAX_POOL_2D", "Mean": "MEAN", "Pack": "PACK",
+                 "Quantize": "QUANTIZE", "ReduceMax": "REDUCE_MAX", "Relu": "RELU", "Reshape": "RESHAPE",
+                 "Shape": "SHAPE", "Softmax": "SOFTMAX", "StridedSlice": "STRIDED_SLICE"}
+        self.assertEqual(len(names), count)
+        self.assertEqual({to_op[n] for n in names}, set(hb.ESP32_OPS))
+
+    def test_rp2040_ops_are_in_all_ops_resolver(self):
+        src = (ROOT / "tools" / "arduino-user" / "libraries" / "Arduino_TensorFlowLite" / "src" / "tensorflow" /
+               "lite" / "micro" / "all_ops_resolver.cpp")
+        if not src.exists():
+            self.skipTest("Chirale submodule not present")
+        text = src.read_text()
+        to_call = {"ADD": "AddAdd", "CONV_2D": "AddConv2D", "DEPTHWISE_CONV_2D": "AddDepthwiseConv2D",
+                   "FULLY_CONNECTED": "AddFullyConnected", "MAX_POOL_2D": "AddMaxPool2D", "MEAN": "AddMean",
+                   "PACK": "AddPack", "QUANTIZE": "AddQuantize", "REDUCE_MAX": "AddReduceMax", "RELU": "AddRelu",
+                   "RESHAPE": "AddReshape", "SHAPE": "AddShape", "SOFTMAX": "AddSoftmax",
+                   "STRIDED_SLICE": "AddStridedSlice"}
+        for op in hb.RP2040_OPS:
+            self.assertIn(to_call[op] + "()", text, op)
+
+    @unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO")
+    def test_sample_models_are_supported(self):
+        for n in (1, 2, 3):
+            ops = hb.model_ops(SAMPLE / f"trial_00{n}_dummy.tflite")
+            self.assertTrue(ops <= hb.ESP32_OPS and ops <= hb.RP2040_OPS, ops)
+
+
+if __name__ == "__main__":
+    unittest.main()

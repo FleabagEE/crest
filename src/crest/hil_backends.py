@@ -1,0 +1,324 @@
+# Copyright (c) 2026 UCLA Networked & Embedded Systems Laboratory
+# SPDX-License-Identifier: BSD-3-Clause
+"""Board backends for the NAS hardware worker.
+
+Each backend measures one dummy model and returns a :class:`BoardResult`:
+
+- whether it fits (``ram_pass``), its RAM / flash;
+- the median inference time over ``runs`` timed invocations after ``warmup``;
+- or a terminal failure with the integration guide's reason token.
+
+Log-mel time and energy are added later by
+:func:`crest.worker_measurement.latency_and_energy_fields`.
+
+- :class:`McuBackend` (RP2040, ESP32-S3) stages the ``.tflite`` with
+  ``analysis_scripts/rp2040_latency_bench/stage_tflite_candidate.py`` and runs
+  ``run_rp2040_latency_bench.py`` once per arena size. The arena grows on
+  ``arena_too_small`` up to the RAM limit; the ESP32-S3 then falls back to a
+  PSRAM arena.
+- :class:`Pi4Backend` copies the model to the Pi and times it with the Pi
+  bench's ``bench_one`` at 1 thread, after checking the ``performance``
+  governor (it never changes it).
+- :class:`MockBackend` returns scripted results, for testing the worker
+  without hardware.
+
+Failure reasons (guide section 5): ``ram_limit``, ``flash_limit``,
+``unsupported_operator`` are ``infeasible``; ``build_error``,
+``connection_error``, ``invoke_error``, ``board_config_error`` are ``error``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import math
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BENCH_DIR = REPO_ROOT / "analysis_scripts" / "rp2040_latency_bench"
+PI_BENCH_DIR = REPO_ROOT / "analysis_scripts" / "rpi4_latency_bench"
+BENCH_SCRIPT = BENCH_DIR / "run_rp2040_latency_bench.py"
+
+# Ops the boards' latency sketch can execute (sketches/crest_inference_latency.ino).
+# The ESP32 set must equal the sketch's MicroMutableOpResolver (checked by a test);
+# the RP2040 uses Chirale's AllOpsResolver, of which these are the ones the NAS can emit.
+NAS_OPS = frozenset({"CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "ADD", "MEAN", "MAX_POOL_2D", "SOFTMAX",
+                     "RESHAPE", "RELU", "QUANTIZE"})
+ESP32_OPS = frozenset({"ADD", "CONV_2D", "DEPTHWISE_CONV_2D", "FULLY_CONNECTED", "MAX_POOL_2D", "MEAN", "PACK",
+                       "QUANTIZE", "REDUCE_MAX", "RELU", "RESHAPE", "SHAPE", "SOFTMAX", "STRIDED_SLICE"})
+RP2040_OPS = NAS_OPS | frozenset({"PACK", "REDUCE_MAX", "SHAPE", "STRIDED_SLICE"})
+
+# USB IDs used to find each MCU's serial port.
+USB_IDS = {"RP2040": ("2341", "005e"), "ESP32-S3": ("303a", "1001")}
+RP2040_STATIC_BASE = 50_512       # static RAM without the arena (memory.md 9)
+RP2040_RAM_CAP = 225_000          # CREST max_ram_bytes
+ESP32_INTERNAL_MAX_KB = 232       # dram0 link limit with the 14-op sketch (memory.md 17d)
+ESP32_PSRAM_MAX_KB = 4096
+PESSIMISTIC_MAC_PER_S = 1.0e6
+
+
+@dataclass
+class BoardResult:
+    """One board measurement, before log-mel and energy are added."""
+
+    status: str                       # "ok", "infeasible" or "error"
+    reason: str = ""                  # guide token when not ok
+    ram_pass: Optional[bool] = None
+    peak_ram_bytes: Optional[int] = None
+    flash_bytes: Optional[int] = None
+    inference_s: Optional[float] = None
+    samples_us: List[float] = field(default_factory=list)
+    details: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Trial:
+    """What a backend needs to know about one request."""
+
+    platform: str
+    trial_num: int
+    attempt_id: str
+    model_path: Path
+    request: Mapping[str, Any]
+    workdir: Path
+
+
+def _load(path: Path, name: str) -> ModuleType:
+    """Import a script that is not part of a package."""
+    for extra in (str(path.parent), str(REPO_ROOT / "src")):
+        if extra not in sys.path:
+            sys.path.insert(0, extra)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def model_ops(model_path: Path) -> FrozenSet[str]:
+    """Builtin operator names in a ``.tflite`` (flatbuffer only, no TF runtime)."""
+    norm = _load(REPO_ROOT / "analysis_scripts" / "rp2040_logmel" / "export_logmel_norm_tables.py",
+                 "crest_export_logmel_norm_tables")
+    schema = norm._tflite_schema()
+    names = {v: k for k, v in schema.BuiltinOperator.__dict__.items() if not k.startswith("_")}
+    model = schema.Model.GetRootAsModel(Path(model_path).read_bytes(), 0)
+    ops = set()
+    for i in range(model.OperatorCodesLength()):
+        code = model.OperatorCodes(i)
+        ops.add(names.get(max(code.BuiltinCode(), code.DeprecatedBuiltinCode()), "CUSTOM"))
+    return frozenset(ops)
+
+
+def find_port(platform: str) -> Optional[str]:
+    """Serial port of the attached board with this platform's USB VID:PID, if any."""
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        return None
+    vid, pid = USB_IDS[platform]
+    for port in list_ports.comports():
+        if port.vid is not None and f"{port.vid:04x}" == vid and f"{port.pid:04x}" == pid:
+            return port.device
+    return None
+
+
+class Backend:
+    """Interface."""
+
+    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
+        """Measure one model."""
+        raise NotImplementedError
+
+
+class McuBackend(Backend):
+    """Nano RP2040 Connect or XIAO ESP32-S3 through the latency bench."""
+
+    def __init__(self, platform: str, port: Optional[str] = None, arena_step_kb: Optional[int] = None):
+        if platform not in USB_IDS:
+            raise ValueError(f"not an MCU platform: {platform}")
+        self.platform = platform
+        self.port = port
+        self.board = "rp2040" if platform == "RP2040" else "xiao_esp32s3"
+        self.supported = RP2040_OPS if platform == "RP2040" else ESP32_OPS
+        self.arena_step_kb = arena_step_kb or (8 if platform == "RP2040" else 32)
+
+    def _start_arena_kb(self, estimate: int) -> int:
+        if self.platform == "RP2040":
+            return max(math.ceil(estimate / 1024), math.ceil(estimate * 1.1 / 1024))
+        # ESP-NN needs 1.0-2.7x the RP2040 estimate (memory.md 17e); start at 2.2x.
+        return min(ESP32_INTERNAL_MAX_KB, math.ceil(estimate * 2.2 / 1024) + 4)
+
+    def _attempt(self, candidate: Path, info: Dict[str, Any], arena_kb: int, memory: str, runs: int, warmup: int,
+                 port: str, out_dir: Path) -> Dict[str, Any]:
+        bench = _load(BENCH_SCRIPT, "crest_run_rp2040_latency_bench")
+        output = out_dir / f"{self.board}_a{arena_kb}_{memory}_{time.strftime('%Y%m%d_%H%M%S')}.txt"
+        timeout = max(60, math.ceil((warmup + runs) * info["total_macs"] / PESSIMISTIC_MAC_PER_S * 1.5) + 30)
+        cmd = [sys.executable, str(BENCH_SCRIPT), "--candidate-dir", str(candidate), "--port", port,
+               "--window-size", str(info["window"]), "--num-channels", str(info["channels"]),
+               "--arena-kb", str(arena_kb), "--runs", str(runs), "--warmup", str(warmup),
+               "--serial-timeout-s", str(timeout), "--output", str(output), "--board", self.board,
+               "--arena-memory", memory]
+        log = output.with_suffix(".log")
+        with log.open("w", encoding="utf-8") as handle:
+            subprocess.run(cmd, cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        if not output.exists():
+            return {"status": "infeasible", "reason": "no_results_file", "path": str(output), "log": str(log)}
+        parsed = bench.parse_results_file(output)
+        parsed["log"] = str(log)
+        return parsed
+
+    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
+        unsupported = sorted(model_ops(trial.model_path) - self.supported)
+        if unsupported:
+            return BoardResult("infeasible", "unsupported_operator", details={"unsupported_ops": unsupported})
+        port = self.port or find_port(self.platform)
+        if not port:
+            return BoardResult("error", "connection_error",
+                               details={"error": f"no {self.platform} serial port (USB {':'.join(USB_IDS[self.platform])})"})
+        stage = _load(BENCH_DIR / "stage_tflite_candidate.py", "crest_stage_tflite_candidate")
+        analyze = _load(BENCH_DIR / "analyze_tflite_memory.py", "crest_analyze_tflite_memory")
+        candidate = trial.workdir / f"{self.board}_candidate"
+        if candidate.exists():
+            shutil.rmtree(candidate)
+        stage.stage(trial.model_path, candidate)
+        info = analyze.analyze_tflite(candidate)
+        out_dir = trial.workdir / "bench"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        attempts: List[Dict[str, Any]] = []
+        plans = [("internal_sram", self._start_arena_kb(info["arena_estimate_bytes"]))]
+        largest = {"internal_sram": (RP2040_RAM_CAP - RP2040_STATIC_BASE) // 1024 if self.platform == "RP2040"
+                   else ESP32_INTERNAL_MAX_KB, "psram": ESP32_PSRAM_MAX_KB}
+        result: Dict[str, Any] = {}
+        while plans:
+            memory, arena_kb = plans.pop(0)
+            while True:
+                result = self._attempt(candidate, info, arena_kb, memory, runs, warmup, port, out_dir)
+                attempts.append({k: result.get(k) for k in ("status", "reason", "path", "arena_used_bytes")}
+                                | {"arena_kb": arena_kb, "memory": memory})
+                if result.get("reason") == "arena_too_small" and arena_kb + self.arena_step_kb <= largest[memory]:
+                    arena_kb += self.arena_step_kb
+                    continue
+                break
+            memory_failure = result.get("reason") in ("arena_too_small", "ram_overflow")
+            if memory_failure and self.platform == "ESP32-S3" and memory == "internal_sram":
+                plans.append(("psram", ESP32_INTERNAL_MAX_KB))
+        details = {"attempts": attempts, "arena_estimate_bytes": info["arena_estimate_bytes"],
+                   "total_macs": info["total_macs"], "port": port}
+        reason = result.get("reason")
+        if result.get("status") == "ok":
+            samples = [float(v) for v in result.get("invoke_us") or []]
+            median_us = float(result["median_invoke_us"])
+            arena_bytes = int(attempts[-1]["arena_kb"]) * 1024
+            used = int(result.get("arena_used_bytes") or 0)
+            memory = attempts[-1]["memory"]
+            static_ram = int(result.get("ram_bytes") or 0)
+            # Internal arena: static RAM minus the unused part of the oversized arena.
+            # PSRAM arena: internal static RAM plus the arena actually used (in PSRAM).
+            peak = static_ram - arena_bytes + used if memory == "internal_sram" else static_ram + used
+            details.update(memory_location=memory, arena_kb=attempts[-1]["arena_kb"], arena_used_bytes=used,
+                           static_ram_bytes=static_ram,
+                           peak_ram_scope="static RAM incl. the used tensor arena (PSRAM arena added if used)")
+            return BoardResult("ok", ram_pass=True, peak_ram_bytes=peak, flash_bytes=result.get("flash_bytes"),
+                               inference_s=median_us / 1e6, samples_us=samples, details=details)
+        if reason in ("arena_too_small", "ram_overflow"):
+            return BoardResult("infeasible", "ram_limit", ram_pass=False, flash_bytes=result.get("flash_bytes"),
+                               details=details)
+        if reason == "flash_overflow":
+            return BoardResult("infeasible", "flash_limit", details=details)
+        if reason == "compile_failed":
+            return BoardResult("error", "build_error", details=details)
+        if reason == "invoke_failed":
+            return BoardResult("error", "invoke_error", details=details)
+        return BoardResult("error", "connection_error", details=details | {"bench_reason": reason})
+
+
+class Pi4Backend(Backend):
+    """Raspberry Pi 4 over SSH, LiteRT with XNNPACK, 1 thread."""
+
+    def __init__(self, host: str, user: Optional[str] = None, python: str = "crest-litert/bin/python",
+                 remote_dir: str = "crest_rpi4", threads: int = 1):
+        if threads != 1:
+            raise ValueError("the worker measures the Pi at 1 thread only (log-mel timing exists for 1 thread)")
+        self.host, self.user, self.python, self.remote_dir, self.threads = host, user, python, remote_dir, threads
+
+    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
+        bench = _load(PI_BENCH_DIR / "run_rpi4_latency_bench.py", "crest_run_rpi4_latency_bench")
+        from crest.microcontrollers.raspberry_pi4 import RaspberryPi4Device
+
+        device = RaspberryPi4Device(device_options={
+            "host": self.host, "user": self.user, "python": self.python, "remote_dir": self.remote_dir,
+            "num_threads": self.threads, "xnnpack": True, "warmup_runs": warmup})
+        session = bench.check_governors(device, "performance")
+        if not session.get("ok"):
+            if session.get("error"):
+                return BoardResult("error", "connection_error", details={"session": session})
+            return BoardResult("error", "board_config_error",
+                               details={"session": session, "error": "Pi governor is not performance"})
+        candidate = trial.workdir / f"pi4_t{trial.trial_num:03}_{trial.attempt_id[:8]}"
+        candidate.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(trial.model_path, candidate / "g_model.tflite")
+        args = argparse.Namespace(runs=runs, warmup=warmup, threads=self.threads, no_xnnpack=False,
+                                  timeout_s=300.0, results_dir=trial.workdir / "bench")
+        summary = bench.bench_one(device, candidate, args)
+        details = {"session": session, "results_file": summary.get("file"), "flags": summary.get("flags"),
+                   "peak_ram_scope": "LiteRT runner peak RSS increase (model load to last run)"}
+        if summary.get("status") != "ok":
+            reason = summary.get("reason") or "unknown"
+            if reason == "upload_failed":
+                return BoardResult("error", "connection_error", details=details | {"bench_reason": reason})
+            return BoardResult("error", "invoke_error", details=details | {"bench_reason": reason})
+        return BoardResult("ok", ram_pass=True, peak_ram_bytes=summary.get("ram_bytes"),
+                           flash_bytes=summary.get("flash_bytes"), inference_s=float(summary["median_us"]) / 1e6,
+                           details=details)
+
+
+class MockBackend(Backend):
+    """Scripted results, by trial number or platform, for testing without hardware.
+
+    ``script`` maps ``"trial:<n>"``, ``"<platform>"`` or ``"default"`` to a dict
+    with ``inference_ms`` (median), optional ``ram_pass`` (default true),
+    ``peak_ram_bytes``, ``flash_bytes``, ``error`` (an error reason),
+    ``infeasible`` (an infeasible reason) and ``delay_s`` (simulated
+    measurement time). ``on_measure`` is called with the trial before the
+    delay, so tests can play the host (timeout, restart) mid-measurement.
+    """
+
+    def __init__(self, script: Mapping[str, Mapping[str, Any]],
+                 on_measure: Optional[Callable[[Trial], None]] = None):
+        self.script = script  # by reference, so a caller can extend it between requests
+        self.on_measure = on_measure
+        self.calls: List[Trial] = []
+
+    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
+        self.calls.append(trial)
+        spec = (self.script.get(f"trial:{trial.trial_num}") or self.script.get(trial.platform)
+                or self.script.get("default"))
+        if spec is None:
+            return BoardResult("error", "connection_error", details={"mock": "no script entry"})
+        if self.on_measure:
+            self.on_measure(trial)
+        if spec.get("delay_s"):
+            time.sleep(float(spec["delay_s"]))
+        if spec.get("error"):
+            return BoardResult("error", str(spec["error"]), details={"mock": True})
+        if spec.get("infeasible"):
+            reason = str(spec["infeasible"])
+            return BoardResult("infeasible", reason, ram_pass=False if reason == "ram_limit" else None,
+                               flash_bytes=spec.get("flash_bytes"), details={"mock": True})
+        if not spec.get("ram_pass", True):
+            return BoardResult("infeasible", "ram_limit", ram_pass=False, flash_bytes=spec.get("flash_bytes"),
+                               details={"mock": True})
+        median_ms = float(spec["inference_ms"])
+        samples = [median_ms * 1e3] * runs
+        return BoardResult("ok", ram_pass=True, peak_ram_bytes=spec.get("peak_ram_bytes", 100_000),
+                           flash_bytes=spec.get("flash_bytes", trial.model_path.stat().st_size),
+                           inference_s=statistics.median(samples) / 1e6, samples_us=samples,
+                           details={"mock": True})

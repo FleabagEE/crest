@@ -1,0 +1,321 @@
+# Copyright (c) 2026 UCLA Networked & Embedded Systems Laboratory
+# SPDX-License-Identifier: BSD-3-Clause
+"""NAS hardware worker: measure the host's dummy models and fill report.csv.
+
+Implements the worker loop of the course repo's ``Hardware_Integration_Guide.md``
+(``crest_integration``), using the host's own ``nas/protocol.py`` (loaded by
+:mod:`crest.nas_protocol`) for the CSV schema and commit rules:
+
+1. Poll the run folder: read ``config.txt`` (run ID) and ``report.csv``.
+2. Take the last row if ``trial_status=active`` and ``measurement_status=pending``.
+3. Wait until ``trial_NNN_config.json`` and ``trial_NNN_dummy.tflite`` exist and
+   agree with the row: ``run_id``, ``trial_num``, ``attempt_id``, platform,
+   dummy SHA-256 (JSON ``dummy_sha256`` == CSV ``model_hash`` == file hash),
+   the feature manifest's ``cache_fingerprint`` and mel count, and the model's
+   input quantization. Until then, retry; never benchmark an incomplete or
+   stale request. Each ``(run_id, trial_num, attempt_id)`` is measured once.
+4. Generate ``crest_logmel_norm.h`` for the trial from the manifest and the
+   ``.tflite`` (:mod:`export_logmel_norm_tables`), dispatch to the board named
+   in the request (RP2040, ESP32-S3 or Pi4 at 1 thread) and measure the median
+   inference time over ``--runs`` timed runs after ``--warmup``.
+5. Fill latency and energy with
+   :func:`crest.worker_measurement.latency_and_energy_fields` (whole-window
+   log-mel + inference <= 1000 * S, streaming energy, ``estimated``), and write
+   the hardware columns once through :mod:`crest.worker_results`. A row that
+   timed out or was replaced meanwhile is discarded, never overwritten.
+
+``--mock SCRIPT`` (JSON or YAML, see :class:`crest.hil_backends.MockBackend`)
+replaces every board, for testing in a local folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import math
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Dict, Mapping, Optional, Set, Tuple
+
+import yaml
+
+from crest import hil_backends as hb
+from crest import nas_protocol
+from crest import worker_measurement as wm
+from crest.worker_results import CommitOutcome, CsvReportSink, ResultSink
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_WORK_ROOT = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results"
+PLATFORMS = ("RP2040", "ESP32-S3", "Pi4")
+LOG = logging.getLogger("crest.hil_worker")
+
+
+class NotReady(Exception):
+    """The request's files are missing or do not match the row yet; retry later."""
+
+
+@dataclass
+class Request:
+    """A pending row with its verified files."""
+
+    row: Dict[str, str]
+    request: Dict[str, Any]
+    model_path: Path
+    manifest_path: Path
+
+    @property
+    def identity(self) -> Tuple[str, str, str]:
+        """``(run_id, trial_num, attempt_id)``."""
+        return self.row["run_id"], self.row["trial_num"], self.row["attempt_id"]
+
+
+def sha256(path: Path) -> str:
+    """Hex SHA-256 of a file."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _norm_tables() -> ModuleType:
+    return hb._load(REPO_ROOT / "analysis_scripts" / "rp2040_logmel" / "export_logmel_norm_tables.py",
+                    "crest_export_logmel_norm_tables")
+
+
+def pending_row(rows) -> Optional[Dict[str, str]]:
+    """The active, pending row (only the last row can be active), if any."""
+    if rows and rows[-1]["trial_status"] == "active" and rows[-1]["measurement_status"] == "pending":
+        return rows[-1]
+    return None
+
+
+def verify_request(folder: Path, row: Mapping[str, str]) -> Request:
+    """Load and check the request files for a pending row; raise :class:`NotReady` otherwise."""
+    base = f"trial_{int(row['trial_num']):03}"
+    json_path, model_path = folder / f"{base}_config.json", folder / f"{base}_dummy.tflite"
+    if not json_path.exists() or not model_path.exists():
+        raise NotReady(f"{base}: request JSON or dummy model not present yet")
+    try:
+        request = json.loads(json_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise NotReady(f"{base}: request JSON not complete ({exc})") from exc
+    checks = {
+        "run_id": (str(request.get("run_id")), row["run_id"]),
+        "trial_num": (str(request.get("trial_num")), row["trial_num"]),
+        "attempt_id": (str(request.get("attempt_id")), row["attempt_id"]),
+        "platform": (str(request.get("platform")), row["platform"]),
+        "dummy_sha256": (str(request.get("dummy_sha256")), row["model_hash"]),
+    }
+    for name, (got, want) in checks.items():
+        if got != want:
+            raise NotReady(f"{base}: JSON {name} {got!r} != CSV {want!r}")
+    digest = sha256(model_path)
+    if digest != row["model_hash"]:
+        raise NotReady(f"{base}: dummy model SHA-256 {digest[:12]} != {row['model_hash'][:12]} (not synced yet?)")
+    if row["platform"] not in PLATFORMS:
+        raise NotReady(f"{base}: unknown platform {row['platform']!r}")
+    manifest_path = folder / str(request.get("feature_manifest") or f"features_{row['mel_bins']}/manifest.json")
+    if not manifest_path.exists():
+        raise NotReady(f"{base}: feature manifest {manifest_path.name} not present yet")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("cache_fingerprint") != request.get("cache_fingerprint"):
+        raise NotReady(f"{base}: manifest cache_fingerprint differs from the request")
+    if len(manifest.get("mean", [])) != int(request["mel_bins"]):
+        raise NotReady(f"{base}: manifest has {len(manifest.get('mean', []))} mel bins, request {request['mel_bins']}")
+    return Request(row=dict(row), request=request, model_path=model_path, manifest_path=manifest_path)
+
+
+def prepare_frontend(req: Request, workdir: Path) -> Dict[str, Any]:
+    """Write the trial's ``crest_logmel_norm.h`` and check the model's input quantization."""
+    norm = _norm_tables()
+    scale, zero_point = norm.model_input_quantization(req.model_path)
+    want = req.request.get("input_quantization") or {}
+    if not (math.isclose(scale, float(want.get("scale", math.nan)), rel_tol=0, abs_tol=0)
+            and zero_point == int(want.get("zero_point", 10 ** 9))):
+        raise ValueError(f"model input quantization ({scale!r}, {zero_point}) != request {want}")
+    mean, std = norm.load_stats(req.manifest_path)
+    header = workdir / "crest_logmel_norm.h"
+    header.write_text(norm.render(mean, std, scale, zero_point, {"manifest": req.manifest_path.name,
+                                                                 "model": req.model_path.name}), encoding="utf-8")
+    return {"norm_header": str(header), "input_scale": scale, "input_zero_point": zero_point}
+
+
+def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Hardware CSV columns for a board result, and details for the log."""
+    fields: Dict[str, Any] = {
+        "measurement_status": "error", "RAM_pass": "", "peak_ram_bytes": "", "flash_bytes": "",
+        "logmel_latency_ms": "", "inference_latency_ms": "", "latency_ms": "", "energy_mj": "",
+        "energy_source": "", "measurement_time_s": round(elapsed_s, 3), "measurement_failure_reason": "",
+    }
+    if result.ram_pass is not None:
+        fields["RAM_pass"] = int(result.ram_pass)
+    if result.peak_ram_bytes is not None:
+        fields["peak_ram_bytes"] = int(result.peak_ram_bytes)
+    if result.flash_bytes is not None:
+        fields["flash_bytes"] = int(result.flash_bytes)
+    details: Dict[str, Any] = {"board": result.details}
+    if result.status != "ok":
+        fields.update(measurement_status=result.status, measurement_failure_reason=result.reason)
+        return fields, details
+    latency = wm.latency_and_energy_fields(
+        req.row["platform"], result.inference_s, float(req.request["L_s"]), float(req.request["S_s"]),
+        mel_bins=int(req.request["mel_bins"]), threads=1)
+    details["latency"] = latency.pop("details")
+    fields.update(latency)
+    return fields, details
+
+
+class Worker:
+    """Poll one run folder and measure each pending request once."""
+
+    def __init__(self, folder: Path, protocol: ModuleType, backends: Mapping[str, hb.Backend], workdir: Path,
+                 runs: int = 10, warmup: int = 3,
+                 sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None):
+        self.folder = Path(folder)
+        self.protocol = protocol
+        self.backends = dict(backends)
+        self.workdir = Path(workdir)
+        self.runs, self.warmup = runs, warmup
+        self.sink_factory = sink_factory or CsvReportSink
+        self.done: Set[Tuple[str, str, str]] = set()
+        self.journal = self.workdir / "worker_journal.jsonl"
+
+    def _log(self, event: str, **values: Any) -> None:
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "event": event, **values}
+        with self.journal.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, default=str) + "\n")
+        LOG.info("%s %s", event, {k: v for k, v in values.items() if k != "details"})
+
+    def run_id(self) -> Optional[str]:
+        """Run ID from config.txt, or None if not present yet."""
+        path = self.folder / "config.txt"
+        if not path.exists():
+            return None
+        return str(yaml.safe_load(path.read_text(encoding="utf-8"))["run_id"])
+
+    def poll_once(self) -> Optional[CommitOutcome]:
+        """Handle at most one pending request; return the commit outcome if one was measured."""
+        run_id = self.run_id()
+        if run_id is None:
+            return None
+        report = self.protocol.Report(self.folder, run_id)
+        try:
+            rows = report.read()
+        except self.protocol.Conflict as exc:
+            self._log("csv_unreadable", error=str(exc))
+            return None
+        row = pending_row(rows)
+        if row is None:
+            return None
+        identity = (row["run_id"], row["trial_num"], row["attempt_id"])
+        if identity in self.done:
+            return None
+        try:
+            req = verify_request(self.folder, row)
+        except NotReady as exc:
+            self._log("not_ready", trial=row["trial_num"], attempt=row["attempt_id"], reason=str(exc))
+            return None
+        return self.measure(req, run_id)
+
+    def measure(self, req: Request, run_id: str) -> CommitOutcome:
+        """Measure one verified request and commit the result."""
+        self.done.add(req.identity)
+        trial_dir = self.workdir / f"trial_{int(req.row['trial_num']):03}_{req.row['attempt_id'][:8]}"
+        trial_dir.mkdir(parents=True, exist_ok=True)
+        platform = req.row["platform"]
+        self._log("measure_start", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform)
+        started = time.monotonic()
+        try:
+            frontend = prepare_frontend(req, trial_dir)
+            backend = self.backends.get(platform)
+            if backend is None:
+                result = hb.BoardResult("error", "board_config_error",
+                                        details={"error": f"no backend configured for {platform}"})
+            else:
+                result = backend.measure(hb.Trial(platform, int(req.row["trial_num"]), req.row["attempt_id"],
+                                                  req.model_path, req.request, trial_dir), self.runs, self.warmup)
+        except (ValueError, KeyError) as exc:  # request and model disagree (input quantization, fields)
+            frontend = {}
+            result = hb.BoardResult("error", "request_mismatch", details={"error": f"{type(exc).__name__}: {exc}"})
+        except Exception as exc:  # a worker bug must not stop the loop
+            frontend = {}
+            result = hb.BoardResult("error", "worker_error", details={"error": f"{type(exc).__name__}: {exc}"})
+        fields, details = hardware_fields(result, req, time.monotonic() - started)
+        details["frontend"] = frontend
+        outcome = self.sink_factory(self.protocol, self.folder, run_id).commit(req.row, fields)
+        self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
+                  outcome=outcome.outcome, outcome_detail=outcome.detail, fields=fields, details=details)
+        return outcome
+
+    def run(self, poll_s: float = 2.0, idle_exit_s: Optional[float] = None, max_measurements: Optional[int] = None):
+        """Poll until stopped (or idle for ``idle_exit_s``, or after ``max_measurements``)."""
+        measured, idle_since = 0, time.monotonic()
+        while True:
+            outcome = self.poll_once()
+            if outcome is not None:
+                measured += 1
+                idle_since = time.monotonic()
+                if max_measurements is not None and measured >= max_measurements:
+                    return measured
+            elif idle_exit_s is not None and time.monotonic() - idle_since > idle_exit_s:
+                return measured
+            time.sleep(poll_s)
+
+
+def build_backends(args: argparse.Namespace) -> Dict[str, hb.Backend]:
+    """Backends from the command line (all mocked with --mock)."""
+    if args.mock:
+        text = Path(args.mock).read_text(encoding="utf-8")
+        script = yaml.safe_load(text)
+        mock = hb.MockBackend(script)
+        return {p: mock for p in PLATFORMS}
+    backends: Dict[str, hb.Backend] = {
+        "RP2040": hb.McuBackend("RP2040", port=args.rp2040_port),
+        "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port),
+    }
+    if args.pi_host:
+        backends["Pi4"] = hb.Pi4Backend(args.pi_host, user=args.pi_user, python=args.pi_python)
+    return backends
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("run_dir", type=Path, help="Shared run folder (config.txt, report.csv, trial files).")
+    parser.add_argument("--protocol", type=Path, default=None,
+                        help="The host's nas/protocol.py (default: $CREST_NAS_PROTOCOL or $CREST_NAS_REPO/nas/protocol.py).")
+    parser.add_argument("--workdir", type=Path, default=None,
+                        help="Local worker scratch + journal (default: analysis_scripts/hil_worker/results/<run_dir name>; "
+                             "kept out of the shared folder so Drive never syncs it).")
+    parser.add_argument("--mock", type=Path, default=None, help="Mock-board script (JSON/YAML) instead of real boards.")
+    parser.add_argument("--rp2040-port", default=None, help="Default: found by USB ID 2341:005e.")
+    parser.add_argument("--esp32-port", default=None, help="Default: found by USB ID 303a:1001.")
+    parser.add_argument("--pi-host", default=None)
+    parser.add_argument("--pi-user", default=None)
+    parser.add_argument("--pi-python", default="crest-litert/bin/python")
+    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--warmup", type=int, default=3)
+    parser.add_argument("--poll-s", type=float, default=2.0)
+    parser.add_argument("--idle-exit-s", type=float, default=None, help="Exit after this long without a request.")
+    parser.add_argument("--max-measurements", type=int, default=None)
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    """Run the worker."""
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)
+    protocol = nas_protocol.load_protocol(args.protocol)
+    workdir = args.workdir or DEFAULT_WORK_ROOT / args.run_dir.resolve().name
+    worker = Worker(args.run_dir, protocol, build_backends(args), workdir, runs=args.runs, warmup=args.warmup)
+    LOG.info("worker: run_dir=%s protocol=%s workdir=%s backends=%s", args.run_dir, protocol.LOADED_FROM, workdir,
+             sorted(worker.backends))
+    worker.run(args.poll_s, args.idle_exit_s, args.max_measurements)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

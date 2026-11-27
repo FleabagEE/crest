@@ -92,6 +92,7 @@ analysis_scripts/micro_workload_energy_probe/*_logs/
 analysis_scripts/cs3_audio_sensitivity/results/
 analysis_scripts/rp2040_latency_bench/results/
 analysis_scripts/rpi4_latency_bench/results/
+analysis_scripts/hil_worker/results/
 analysis_scripts/energy/results/
 analysis_scripts/rp2040_logmel/build/
 analysis_scripts/rp2040_logmel/results/
