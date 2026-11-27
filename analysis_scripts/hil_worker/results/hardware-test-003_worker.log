@@ -1,0 +1,18 @@
+2026-11-27 14:29:40,632 worker: run_dir=/root/m202a/crest/analysis_scripts/hil_worker/results/live/hardware-test-003 protocol=/root/m202a/crest/analysis_scripts/hil_worker/results/crest_integration_22e7eaa/nas/protocol.py workdir=/root/m202a/crest/analysis_scripts/hil_worker/results/hardware-test-003 backends=['ESP32-S3', 'Pi4', 'RP2040']
+2026-11-27 14:29:44,645 measure_start {'trial': '1', 'attempt': 'f0c34bda-bf99-426e-a8ea-83b4f086982b', 'platform': 'RP2040'}
+2026-11-27 14:29:45.462007: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-11-27 14:29:45.569833: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+2026-11-27 14:29:47.451330: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-11-27 14:29:48,497 xxd not found on PATH or doesn't support names; convert_to_cpp_model will use Python fallback.
+/root/miniforge3/envs/crest/lib/python3.11/site-packages/tensorflow/lite/python/interpreter.py:457: UserWarning:     Warning: tf.lite.Interpreter is deprecated and is scheduled for deletion in
+    TF 2.20. Please use the LiteRT interpreter from the ai_edge_litert package.
+    See the [migration guide](https://ai.google.dev/edge/litert/migration)
+    for details.
+    
+  warnings.warn(_INTERPRETER_DELETION_WARNING)
+2026-11-27 14:35:04,500 measure_done {'trial': '1', 'attempt': 'f0c34bda-bf99-426e-a8ea-83b4f086982b', 'platform': 'RP2040', 'outcome': 'written', 'outcome_detail': '', 'fields': {'measurement_status': 'infeasible', 'RAM_pass': 1, 'peak_ram_bytes': 182140, 'flash_bytes': 365043, 'logmel_latency_ms': 474.591, 'inference_latency_ms': 557.647, 'latency_ms': 1032.238, 'energy_mj': '', 'energy_source': '', 'measurement_time_s': 319.837, 'measurement_failure_reason': 'latency_limit'}}
+2026-11-27 14:35:06,515 measure_start {'trial': '2', 'attempt': '3136b37a-81ce-4bc8-8bc7-369144324d2c', 'platform': 'ESP32-S3'}
+2026-11-27 14:36:00,807 measure_done {'trial': '2', 'attempt': '3136b37a-81ce-4bc8-8bc7-369144324d2c', 'platform': 'ESP32-S3', 'outcome': 'written', 'outcome_detail': '', 'fields': {'measurement_status': 'valid', 'RAM_pass': 1, 'peak_ram_bytes': 177464, 'flash_bytes': 1004504, 'logmel_latency_ms': 64.692, 'inference_latency_ms': 78.0425, 'latency_ms': 142.7345, 'energy_mj': 247.54250691536, 'energy_source': 'estimated', 'measurement_time_s': 54.238, 'measurement_failure_reason': ''}}
+2026-11-27 14:36:02,813 measure_start {'trial': '3', 'attempt': 'cece5e8d-bc5d-42b5-834a-a7f18c8f60ec', 'platform': 'Pi4'}
+2026-11-27 14:36:05,047 measure_done {'trial': '3', 'attempt': 'cece5e8d-bc5d-42b5-834a-a7f18c8f60ec', 'platform': 'Pi4', 'outcome': 'written', 'outcome_detail': '', 'fields': {'measurement_status': 'valid', 'RAM_pass': 1, 'peak_ram_bytes': 10960896, 'flash_bytes': 10552, 'logmel_latency_ms': 10.061399999999999, 'inference_latency_ms': 0.9309999999999999, 'latency_ms': 10.9924, 'energy_mj': 2812.1873823879714, 'energy_source': 'estimated', 'measurement_time_s': 2.211, 'measurement_failure_reason': ''}}

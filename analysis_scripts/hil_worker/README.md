@@ -89,3 +89,36 @@ Artifacts: `results/live/hardware-test-00{1,2}/report.csv`,
 `results/hardware-test-00{1,2}_{worker,publish}.log`,
 `results/hardware-test-00{1,2}/worker_journal.jsonl`. The Pi's address in the
 run-001 journal is replaced by `<pi-host>`.
+
+## MCU build cache (2026-11-27)
+
+The MCU backends stage every trial into one persistent candidate directory per
+board, `results/build_cache/<board>/crest_candidate`, and keep arduino-cli's
+build path. The mbed / ESP32 core and the TFLM library objects are reused,
+and only the restaged sketch and `model.cc` recompile. The cache persists
+across trials *and* runs. `--no-build-cache` restores a fresh directory per
+trial; `--build-cache DIR` moves it.
+
+[`check_build_cache.py`](check_build_cache.py), compile only (model A primes
+the cache, model B is built cold and then warm):
+
+| Board | Cold compile | Warm compile | Images |
+|---|---|---|---|
+| RP2040 | 361.1 s | 13.3 s | `.bin` / `.uf2` / `.hex` byte-identical |
+| ESP32-S3 | 34.5 s | 14.1 s | `.bin` differs in 67 of 1,016,032 bytes: the ESP-IDF build time (`__TIME__`), `app_elf_sha256` and the image checksum/SHA-256 over it, as in any two builds |
+
+Per-trial `measurement_time_s` with `publish.py` on the sample package (same
+dummy model, same settings: 10 timed runs after 3 warm-up, same arena logic):
+
+| | Run 001 (old code) | Run 002 (old code) | Run 003 (new, empty cache) | **Run 004 (new, warm cache)** |
+|---|---|---|---|---|
+| RP2040 | 251.2 s | 334.2 s | 319.8 s | **34.4 s** (bench 30.2 s, of which upload 19.1 s) |
+| ESP32-S3 | 70.0 s | 48.4 s | 54.2 s | **18.5 s** (bench 18.3 s, upload 5.6 s) |
+| Pi4 | (error) | 2.7 s | 2.2 s | (error) |
+| RP2040 inference median | 557.636 ms | 557.631 ms | 557.647 ms | 557.650 ms |
+| ESP32-S3 inference median | 78.042 ms | 78.042 ms | 78.043 ms | 78.043 ms |
+
+Peak RAM and flash are identical in all runs (RP2040 182,140 / 365,044 B,
+ESP32-S3 177,464 / 1,004,504 B). Run 004's Pi request was a
+`connection_error`: an SSH connect timeout during a short Wi-Fi drop. The Pi
+was reachable again right after, without a reboot.
