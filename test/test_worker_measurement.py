@@ -89,9 +89,12 @@ class LatencyRuleTests(unittest.TestCase):
     def test_window_lookup(self):
         """logmel_window_s reads window_s[L] for the board and threads."""
         self.assertAlmostEqual(wm.logmel_window_s("RP2040", 1.0) * 1e3, window_ms("rp2040"))
-        self.assertAlmostEqual(wm.logmel_window_s("Pi4", 1.0, threads=4) * 1e3, window_ms("rpi4", threads=4))
+        self.assertAlmostEqual(wm.logmel_window_s("Pi4", 1.0) * 1e3, window_ms("rpi4"))
         with self.assertRaises(we.MissingLogmelTiming):
             wm.logmel_window_s("RP2040", 1.0, threads=4)
+        # The Pi's 4-thread entry is pending for the NAS v1 front end.
+        with self.assertRaises(we.MissingLogmelTiming):
+            wm.logmel_window_s("Pi4", 1.0, threads=4)
 
 
 if __name__ == "__main__":

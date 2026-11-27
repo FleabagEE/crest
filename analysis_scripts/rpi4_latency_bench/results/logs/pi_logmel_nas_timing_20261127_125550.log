@@ -1,0 +1,3 @@
+session check: {'ok': True, 'governors': ['performance', 'performance', 'performance', 'performance'], 'cur_khz': ['1800000', '1800000', '1800000', '1800000'], 'throttled': '0x0', 'temp': "47.2'C"}
+threads=1: 1 s window 10061.4 us (p95 10111.4), 2 s window 15467.4 us, frame 4141.6 us; pi numpy 2.2.4 librosa 0.11.0; int8 vs host differ 0.000% (max 0); throttled 0x0 -> 0x0, temp 48.7'C -> 52.1'C
+results: /root/m202a/crest/analysis_scripts/rpi4_latency_bench/results/pi_logmel_nas_timing_20261127_125654.json

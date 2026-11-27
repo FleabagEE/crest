@@ -31,11 +31,17 @@ class EstimatorAgreementTests(unittest.TestCase):
         pairs = sc_pairs()
         self.assertEqual({p.model for p in pairs}, set(SC_MODELS))
         self.assertEqual({(p.board, p.threads) for p in pairs}, {("rp2040", 1), ("esp32s3", 1), ("rpi4", 1), ("rpi4", 4)})
-        checked = infeasible = 0
+        checked = infeasible = missing = 0
         for pair in pairs:
             for S in (pair.window_s, 2 * pair.window_s):
                 ref = ee.estimate(pair, pair.window_s, S, power, None, "streaming", prep)
                 with self.subTest(model=pair.model, board=pair.board, threads=pair.threads, S=S):
+                    if ref.reason == "no preprocessing timing":
+                        # Pi 4T is pending for the NAS v1 front end: missing data raises, never 0 mJ.
+                        with self.assertRaises(we.MissingLogmelTiming):
+                            we.energy_per_window_mj(pair.board, pair.latency_s, pair.window_s, S, threads=pair.threads)
+                        missing += 1
+                        continue
                     if not ref.feasible:
                         with self.assertRaises(we.InfeasibleTiming):
                             we.energy_per_window_mj(pair.board, pair.latency_s, pair.window_s, S, threads=pair.threads)
@@ -50,9 +56,11 @@ class EstimatorAgreementTests(unittest.TestCase):
                     self.assertGreater(got.energy_mj_low, 0.0)
                     self.assertEqual(got.energy_source, "estimated")
                     checked += 1
-        # 6 models x 4 board configs x 2 strides; the RP2040 SC_1 models cannot keep up.
-        self.assertEqual(checked + infeasible, 48)
+        # 6 models x 4 board configs x 2 strides; the RP2040 SC_1 models cannot keep up,
+        # and the Pi's 4-thread log-mel timing is pending (12 cases).
+        self.assertEqual(checked + infeasible + missing, 48)
         self.assertGreater(infeasible, 0)
+        self.assertEqual(missing, 12)
 
     def test_hand_computed_streaming_values(self):
         """Independent check from the YAML numbers, both branches (SC_5_1s on the RP2040)."""

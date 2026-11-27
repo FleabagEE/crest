@@ -74,7 +74,8 @@ def main() -> int:
         print(copy.stderr)
         return 1
 
-    common = ["--manifest", f"{remote}/{args.manifest.name}", "--input-scale", repr(args.input_scale),
+    # The remote command runs from inside `remote`, so the manifest is a bare file name there.
+    common = ["--manifest", args.manifest.name, "--input-scale", repr(args.input_scale),
               "--input-zero-point", str(args.input_zero_point)]
     host = subprocess.run([sys.executable, str(PI_SCRIPT), "--nas-dir", str(args.nas_repo), "--manifest",
                            str(args.manifest), "--input-scale", repr(args.input_scale), "--input-zero-point",
