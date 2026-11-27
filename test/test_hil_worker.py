@@ -279,6 +279,96 @@ class BuildCacheStagingTests(unittest.TestCase):
             self.assertEqual(cand, Path(tmp) / "xiao_esp32s3_candidate")
 
 
+class FakePiBench:
+    """Stands in for run_rpi4_latency_bench: scripted session checks and bench results."""
+
+    def __init__(self, sessions, benches):
+        self.sessions, self.benches = list(sessions), list(benches)
+        self.session_calls = self.bench_calls = 0
+
+    def check_governors(self, device, required):
+        self.session_calls += 1
+        return self.sessions.pop(0)
+
+    def bench_one(self, device, candidate, args):
+        self.bench_calls += 1
+        return self.benches.pop(0)
+
+
+class RetryingPi(hb.Pi4Backend):
+    def __init__(self, bench, **kwargs):
+        self.waits = []
+        super().__init__("pi.invalid", sleep=self.waits.append, **kwargs)
+        self.fake = bench
+
+    def _bench(self):
+        return self.fake
+
+    def _device(self, warmup):
+        return object()
+
+
+SSH_DOWN = {"ok": False, "error": "ssh: connect to host pi.invalid port 22: Connection timed out"}
+SESSION_OK = {"ok": True, "governors": ["performance"] * 4}
+BENCH_OK = {"status": "ok", "median_us": 930.0, "ram_bytes": 10_964_992, "flash_bytes": 10552, "file": "x.txt",
+            "flags": "none"}
+
+
+class PiRetryTests(unittest.TestCase):
+    """Transient Pi link failures are retried with backoff and logged; others are not."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        model = Path(self.tmp.name) / "m.tflite"
+        model.write_bytes(b"model")
+        self.trial = hb.Trial("Pi4", 3, "attempt-1", model, {}, Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_recovers_after_transient_ssh_and_upload_failures(self):
+        bench = FakePiBench([SSH_DOWN, SSH_DOWN, SESSION_OK, SESSION_OK],
+                            [{"status": "infeasible", "reason": "upload_failed"}, BENCH_OK])
+        pi = RetryingPi(bench)
+        with self.assertLogs("crest.hil_backends", level="WARNING") as logs:
+            result = pi.measure(self.trial, 10, 3)
+        self.assertEqual(result.status, "ok")
+        self.assertAlmostEqual(result.inference_s, 930e-6)
+        self.assertEqual(pi.waits, [2.0, 5.0, 10.0])
+        self.assertEqual([r["stage"] for r in result.details["retries"]], ["ssh", "ssh", "upload_failed"])
+        self.assertEqual(result.details["attempts"], 4)
+        self.assertEqual(len(logs.output), 3)
+
+    def test_gives_up_with_connection_error(self):
+        bench = FakePiBench([SSH_DOWN] * 4, [])
+        pi = RetryingPi(bench)
+        with self.assertLogs("crest.hil_backends", level="WARNING"):
+            result = pi.measure(self.trial, 10, 3)
+        self.assertEqual((result.status, result.reason), ("error", "connection_error"))
+        self.assertEqual(bench.session_calls, 4)
+        self.assertEqual(len(result.details["retries"]), 3)
+        self.assertEqual(pi.waits, [2.0, 5.0, 10.0])
+
+    def test_wrong_governor_is_not_retried(self):
+        bench = FakePiBench([{"ok": False, "governors": ["ondemand"] * 4}], [])
+        result = RetryingPi(bench).measure(self.trial, 10, 3)
+        self.assertEqual((result.status, result.reason), ("error", "board_config_error"))
+        self.assertEqual(bench.session_calls, 1)
+
+    def test_invoke_failure_is_not_retried(self):
+        bench = FakePiBench([SESSION_OK], [{"status": "infeasible", "reason": "invoke_failed"}])
+        result = RetryingPi(bench).measure(self.trial, 10, 3)
+        self.assertEqual((result.status, result.reason), ("error", "invoke_error"))
+        self.assertEqual(bench.bench_calls, 1)
+
+    def test_single_attempt_means_no_retry(self):
+        bench = FakePiBench([SSH_DOWN], [])
+        pi = RetryingPi(bench, attempts=1)
+        result = pi.measure(self.trial, 10, 3)
+        self.assertEqual(result.reason, "connection_error")
+        self.assertEqual(pi.waits, [])
+
+
 class OperatorSetTests(unittest.TestCase):
     """The worker's op sets must match what the sketch registers."""
 

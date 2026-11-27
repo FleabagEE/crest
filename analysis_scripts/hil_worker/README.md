@@ -122,3 +122,43 @@ Peak RAM and flash are identical in all runs (RP2040 182,140 / 365,044 B,
 ESP32-S3 177,464 / 1,004,504 B). Run 004's Pi request was a
 `connection_error`: an SSH connect timeout during a short Wi-Fi drop. The Pi
 was reachable again right after, without a reboot.
+
+### Warming the cache before a run
+
+Only the first trial after the cache is created pays for a full build. Do that
+build ahead of time, compile only, with no board attached:
+
+```bash
+ARDUINO_CLI_BIN=<arduino-cli wrapper with --jobs 4> \
+  python -m crest.hil_warm_cache --model <any int8 .tflite, e.g. sample_64/trial_001_dummy.tflite>
+python -m crest.hil_warm_cache --run-dir <run folder>   # its first trial_*_dummy.tflite
+```
+
+It builds through the same candidate directory, run counts (`--runs 10
+--warmup 3`, the worker's defaults; they are compile flags and select the
+build path) and board options a trial uses. The ESP32-S3 gets both its
+internal-SRAM and its PSRAM-arena builds. If you change the worker's `--runs`,
+`--warmup` or `--build-cache`, pass the same values here.
+
+Check on a fresh cache directory (2026-11-27):
+
+| Build | First warm (cold) | Second warm, different model |
+|---|---|---|
+| RP2040 | 234.8 s | 10.9 s |
+| ESP32-S3, internal SRAM | 35.8 s | 15.6 s |
+| ESP32-S3, PSRAM arena | 31.0 s | 19.5 s |
+
+## Pi link retries
+
+The Pi sits on a Wi-Fi hotspot that drops for a few seconds now and then
+(two `connection_error` trials in the live tests). A Pi request now retries:
+
+- the SSH session / governor check failing to connect;
+- a failed model upload;
+- a measurement with no telemetry.
+
+Up to `--pi-attempts` (default 4) attempts, waiting `--pi-backoff-s` (default
+2, 5, 10 s) between them, before reporting `connection_error`. Each retry is
+logged as a warning and listed in the trial's journal entry
+(`details.board.retries`). A governor other than `performance` and a failed
+invocation are not retried.

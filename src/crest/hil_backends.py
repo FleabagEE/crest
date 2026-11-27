@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import importlib.util
+import logging
 import re
 import math
 import shutil
@@ -48,7 +49,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = REPO_ROOT / "analysis_scripts" / "rp2040_latency_bench"
@@ -71,6 +72,7 @@ RP2040_RAM_CAP = 225_000          # CREST max_ram_bytes
 ESP32_INTERNAL_MAX_KB = 232       # dram0 link limit with the 14-op sketch (memory.md 17d)
 ESP32_PSRAM_MAX_KB = 4096
 PESSIMISTIC_MAC_PER_S = 1.0e6
+LOG = logging.getLogger("crest.hil_backends")
 DEFAULT_BUILD_CACHE = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results" / "build_cache"
 CANDIDATE_NAME = "crest_candidate"  # constant, so the .ino name and the build path stay the same
 
@@ -209,6 +211,44 @@ class McuBackend(Backend):
         shutil.copyfile(candidate / "candidate.json", trial.workdir / f"{self.board}_candidate.json")
         return candidate
 
+    def warm(self, model_path: Path, runs: int, warmup: int, memories: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+        """Build ``model_path`` into the build cache, compile only, with the worker's flags.
+
+        Fills the same build paths a trial uses (same candidate directory, run
+        counts and board options; the ESP32-S3 also gets its PSRAM-arena build),
+        so the next trial only recompiles the sketch and ``model.cc``. No board is
+        needed.
+        """
+        if self.build_cache is None:
+            raise ValueError("warm() needs a build cache")
+        memories = list(memories or (["internal_sram"] if self.platform == "RP2040" else ["internal_sram", "psram"]))
+        stage = _load(BENCH_DIR / "stage_tflite_candidate.py", "crest_stage_tflite_candidate")
+        analyze = _load(BENCH_DIR / "analyze_tflite_memory.py", "crest_analyze_tflite_memory")
+        lock_path = self.build_cache / f"{self.board}.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        results = []
+        with lock_path.open("a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            work = self.build_cache / f"{self.board}_warm"
+            work.mkdir(parents=True, exist_ok=True)
+            candidate = self._stage(Trial(self.platform, 0, "warm", Path(model_path), {}, work), stage)
+            info = analyze.analyze_tflite(candidate)
+            arena_kb = self._start_arena_kb(info["arena_estimate_bytes"])
+            for memory in memories:
+                output = work / f"warm_{memory}.txt"
+                started = time.monotonic()
+                cmd = [sys.executable, str(BENCH_SCRIPT), "--candidate-dir", str(candidate), "--board", self.board,
+                       "--window-size", str(info["window"]), "--num-channels", str(info["channels"]),
+                       "--arena-kb", str(arena_kb), "--runs", str(runs), "--warmup", str(warmup),
+                       "--arena-memory", memory, "--compile-only", "--output", str(output)]
+                with output.with_suffix(".log").open("w", encoding="utf-8") as log:
+                    subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+                text = output.read_text(encoding="utf-8") if output.exists() else ""
+                results.append({"board": self.board, "memory": memory, "compiled": "status=compiled" in text,
+                                "wall_s": round(time.monotonic() - started, 1), "log": str(output.with_suffix(".log"))})
+                LOG.info("warmed %s (%s): %s", self.board, memory, results[-1])
+        return results
+
     def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
         unsupported = sorted(model_ops(trial.model_path) - self.supported)
         if unsupported:
@@ -284,43 +324,91 @@ class McuBackend(Backend):
 
 
 class Pi4Backend(Backend):
-    """Raspberry Pi 4 over SSH, LiteRT with XNNPACK, 1 thread."""
+    """Raspberry Pi 4 over SSH, LiteRT with XNNPACK, 1 thread.
+
+    The Pi sits on a Wi-Fi hotspot that drops for a few seconds now and then,
+    so link failures are retried up to ``attempts`` times, waiting
+    ``backoff_s[i]`` before retry ``i + 1``:
+
+    - the SSH session / governor probe fails to connect;
+    - the model upload (scp) fails;
+    - the measurement returns no telemetry.
+
+    Each retry is logged (``crest.hil_backends``) and listed in
+    ``details["retries"]``. A governor other than ``performance`` is a
+    configuration error and is not retried. Only after the last attempt is
+    the request reported as ``connection_error``.
+    """
+
+    RETRYABLE_BENCH_REASONS = ("upload_failed", "no_telemetry")
 
     def __init__(self, host: str, user: Optional[str] = None, python: str = "crest-litert/bin/python",
-                 remote_dir: str = "crest_rpi4", threads: int = 1):
+                 remote_dir: str = "crest_rpi4", threads: int = 1, attempts: int = 4,
+                 backoff_s: Sequence[float] = (2.0, 5.0, 10.0), sleep: Callable[[float], None] = time.sleep):
         if threads != 1:
             raise ValueError("the worker measures the Pi at 1 thread only (log-mel timing exists for 1 thread)")
+        if attempts < 1:
+            raise ValueError("attempts must be >= 1")
         self.host, self.user, self.python, self.remote_dir, self.threads = host, user, python, remote_dir, threads
+        self.attempts, self.backoff_s, self.sleep = attempts, tuple(backoff_s), sleep
 
-    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
-        bench = _load(PI_BENCH_DIR / "run_rpi4_latency_bench.py", "crest_run_rpi4_latency_bench")
+    def _bench(self) -> ModuleType:
+        return _load(PI_BENCH_DIR / "run_rpi4_latency_bench.py", "crest_run_rpi4_latency_bench")
+
+    def _device(self, warmup: int):
         from crest.microcontrollers.raspberry_pi4 import RaspberryPi4Device
 
-        device = RaspberryPi4Device(device_options={
+        return RaspberryPi4Device(device_options={
             "host": self.host, "user": self.user, "python": self.python, "remote_dir": self.remote_dir,
             "num_threads": self.threads, "xnnpack": True, "warmup_runs": warmup})
-        session = bench.check_governors(device, "performance")
-        if not session.get("ok"):
-            if session.get("error"):
-                return BoardResult("error", "connection_error", details={"session": session})
-            return BoardResult("error", "board_config_error",
-                               details={"session": session, "error": "Pi governor is not performance"})
+
+    def _wait(self, attempt: int, stage: str, error: str, retries: List[Dict[str, Any]]) -> bool:
+        """Log a failed attempt; sleep and return True if another attempt follows."""
+        if attempt >= self.attempts:
+            return False
+        delay = self.backoff_s[min(attempt - 1, len(self.backoff_s) - 1)] if self.backoff_s else 0.0
+        retries.append({"attempt": attempt, "stage": stage, "error": error, "retry_in_s": delay})
+        LOG.warning("Pi %s failed on attempt %d/%d (%s); retrying in %.1f s", stage, attempt, self.attempts, error,
+                    delay)
+        self.sleep(delay)
+        return True
+
+    def measure(self, trial: Trial, runs: int, warmup: int) -> BoardResult:
+        bench = self._bench()
+        device = self._device(warmup)
         candidate = trial.workdir / f"pi4_t{trial.trial_num:03}_{trial.attempt_id[:8]}"
         candidate.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(trial.model_path, candidate / "g_model.tflite")
         args = argparse.Namespace(runs=runs, warmup=warmup, threads=self.threads, no_xnnpack=False,
                                   timeout_s=300.0, results_dir=trial.workdir / "bench")
-        summary = bench.bench_one(device, candidate, args)
-        details = {"session": session, "results_file": summary.get("file"), "flags": summary.get("flags"),
-                   "peak_ram_scope": "LiteRT runner peak RSS increase (model load to last run)"}
-        if summary.get("status") != "ok":
+        retries: List[Dict[str, Any]] = []
+        attempt = 0
+        while True:
+            attempt += 1
+            session = bench.check_governors(device, "performance")
+            if not session.get("ok"):
+                if not session.get("error"):
+                    return BoardResult("error", "board_config_error",
+                                       details={"session": session, "retries": retries,
+                                                "error": "Pi governor is not performance"})
+                if self._wait(attempt, "ssh", session["error"], retries):
+                    continue
+                return BoardResult("error", "connection_error",
+                                   details={"session": session, "retries": retries, "attempts": attempt})
+            summary = bench.bench_one(device, candidate, args)
+            details = {"session": session, "results_file": summary.get("file"), "flags": summary.get("flags"),
+                       "retries": retries, "attempts": attempt,
+                       "peak_ram_scope": "LiteRT runner peak RSS increase (model load to last run)"}
+            if summary.get("status") == "ok":
+                return BoardResult("ok", ram_pass=True, peak_ram_bytes=summary.get("ram_bytes"),
+                                   flash_bytes=summary.get("flash_bytes"),
+                                   inference_s=float(summary["median_us"]) / 1e6, details=details)
             reason = summary.get("reason") or "unknown"
-            if reason == "upload_failed":
+            if reason in self.RETRYABLE_BENCH_REASONS:
+                if self._wait(attempt, reason, reason, retries):
+                    continue
                 return BoardResult("error", "connection_error", details=details | {"bench_reason": reason})
             return BoardResult("error", "invoke_error", details=details | {"bench_reason": reason})
-        return BoardResult("ok", ram_pass=True, peak_ram_bytes=summary.get("ram_bytes"),
-                           flash_bytes=summary.get("flash_bytes"), inference_s=float(summary["median_us"]) / 1e6,
-                           details=details)
 
 
 class MockBackend(Backend):

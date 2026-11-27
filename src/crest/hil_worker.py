@@ -52,6 +52,10 @@ from crest.worker_results import CommitOutcome, CsvReportSink, ResultSink
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORK_ROOT = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results"
 PLATFORMS = ("RP2040", "ESP32-S3", "Pi4")
+# Timed and warm-up runs per measurement. crest.hil_warm_cache compiles with the
+# same values, because they are compile flags and select the build path.
+DEFAULT_RUNS = 10
+DEFAULT_WARMUP = 3
 LOG = logging.getLogger("crest.hil_worker")
 
 
@@ -171,7 +175,7 @@ class Worker:
     """Poll one run folder and measure each pending request once."""
 
     def __init__(self, folder: Path, protocol: ModuleType, backends: Mapping[str, hb.Backend], workdir: Path,
-                 runs: int = 10, warmup: int = 3,
+                 runs: int = DEFAULT_RUNS, warmup: int = DEFAULT_WARMUP,
                  sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None):
         self.folder = Path(folder)
         self.protocol = protocol
@@ -278,7 +282,8 @@ def build_backends(args: argparse.Namespace) -> Dict[str, hb.Backend]:
         "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port, build_cache=cache),
     }
     if args.pi_host:
-        backends["Pi4"] = hb.Pi4Backend(args.pi_host, user=args.pi_user, python=args.pi_python)
+        backends["Pi4"] = hb.Pi4Backend(args.pi_host, user=args.pi_user, python=args.pi_python,
+                                        attempts=args.pi_attempts, backoff_s=args.pi_backoff_s)
     return backends
 
 
@@ -302,8 +307,11 @@ def parse_args(argv=None) -> argparse.Namespace:
                              "(default: analysis_scripts/hil_worker/results/build_cache).")
     parser.add_argument("--no-build-cache", action="store_true",
                         help="Stage and build every MCU trial in a fresh directory (slower; for comparison).")
-    parser.add_argument("--runs", type=int, default=10)
-    parser.add_argument("--warmup", type=int, default=3)
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
+    parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
+    parser.add_argument("--pi-attempts", type=int, default=4, help="SSH attempts per Pi request before connection_error.")
+    parser.add_argument("--pi-backoff-s", type=float, nargs="+", default=[2.0, 5.0, 10.0],
+                        help="Wait before each Pi retry (seconds).")
     parser.add_argument("--poll-s", type=float, default=2.0)
     parser.add_argument("--idle-exit-s", type=float, default=None, help="Exit after this long without a request.")
     parser.add_argument("--max-measurements", type=int, default=None)
