@@ -68,6 +68,26 @@ hop), 460.5 ms for a 1 s window in batch, 930.4 ms for 2 s.
 
 The table and timing above are for the legacy front end.
 
+NAS v1 results (2026-11-27, 5 synthetic + 5 real 1 s clips, the
+`deployment/sample_64` manifest and `trial_001_dummy.tflite` input quantization,
+scale 0.025071, zero point -22):
+
+| | RP2040 (125 MHz) | ESP32-S3 (240 MHz) |
+|---|---|---|
+| frames per clip | 101 | 101 |
+| board vs host q31 | bit-exact | bit-exact |
+| max / mean abs log-mel err vs Python | 0.0037 / 0.000038 | same |
+| int8 differ from Python | 0.019% (12 of 64,640, all +-1) | same |
+| one frame (median) | 4.611 ms | 0.624 ms |
+| 1 s window, batch | 474.6 ms (legacy 457.4) | 64.7 ms (legacy 62.35) |
+| 2 s window, batch | 944.2 ms (legacy 924.1) | 128.7 ms (legacy 125.98) |
+
+Dumps: `results/board_dump_nas_v1_q31_20261127_092611.txt`,
+`results/xiao_esp32s3_board_dump_nas_v1_q31_20261127_110706.txt` (+ `.json`);
+host: `results/host_nas_v1_sample64_trial001_q31_20261127_090957.json`. The
+energy estimator reads these timings from
+[`../energy/preprocessing.yaml`](../energy/preprocessing.yaml).
+
 ```bash
 python analysis_scripts/rp2040_logmel/export_logmel_tables.py
 # NAS v1 (needs a crest_integration checkout, e.g. git archive origin/crest_integration nas | tar -x -C <dir>):

@@ -1,0 +1,194 @@
+{
+ "host-q31": {
+  "frontend": "nas_v1",
+  "per_clip": {
+   "silence": {
+    "max_abs_err": 4.76837158203125e-06,
+    "mean_abs_err": 4.76837158203125e-06,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "sine_1k_-6dB": {
+    "max_abs_err": 0.0032453536987304688,
+    "mean_abs_err": 0.00019865109018133123,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "chirp_-12dB": {
+    "max_abs_err": 0.0037260055541992188,
+    "mean_abs_err": 3.7333758612449216e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "noise_-20dB": {
+    "max_abs_err": 8.916854858398438e-05,
+    "mean_abs_err": 1.1709564835718363e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "quiet_-50dB": {
+    "max_abs_err": 0.00012874603271484375,
+    "mean_abs_err": 1.5522215035882328e-05,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_147491-9-0-0(StreetMusic)": {
+    "max_abs_err": 0.000400543212890625,
+    "mean_abs_err": 2.4979505319111417e-05,
+    "int8_diff_fraction": 0.0004641089108910891,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_2937-1-0-0(CarHorn)": {
+    "max_abs_err": 0.0009641647338867188,
+    "mean_abs_err": 1.9078751528027034e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_7062-6-0-0(GunShot)": {
+    "max_abs_err": 0.0003643035888671875,
+    "mean_abs_err": 1.386025606995762e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_7913-3-0-0(DogBark)": {
+    "max_abs_err": 0.0011138916015625,
+    "mean_abs_err": 3.6748440528177835e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_99192-4-0-55(Drilling)": {
+    "max_abs_err": 0.000293731689453125,
+    "mean_abs_err": 1.2766772715171965e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   }
+  },
+  "overall": {
+   "max_abs_err": 0.0037260055541992188,
+   "mean_abs_err": 3.754187264078582e-05,
+   "int8_diff_fraction": 0.00018564356435643565,
+   "int8_max_diff": 1,
+   "values": 64640,
+   "frames_per_clip": [
+    101
+   ]
+  }
+ },
+ "board": {
+  "frontend": "nas_v1",
+  "per_clip": {
+   "silence": {
+    "max_abs_err": 4.76837158203125e-06,
+    "mean_abs_err": 4.76837158203125e-06,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "sine_1k_-6dB": {
+    "max_abs_err": 0.0032453536987304688,
+    "mean_abs_err": 0.00019865109018133123,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "chirp_-12dB": {
+    "max_abs_err": 0.0037260055541992188,
+    "mean_abs_err": 3.7333758612449216e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "noise_-20dB": {
+    "max_abs_err": 8.916854858398438e-05,
+    "mean_abs_err": 1.1709564835718363e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "quiet_-50dB": {
+    "max_abs_err": 0.00012874603271484375,
+    "mean_abs_err": 1.5522215035882328e-05,
+    "int8_diff_fraction": 0.0,
+    "int8_max_diff": 0,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_147491-9-0-0(StreetMusic)": {
+    "max_abs_err": 0.000400543212890625,
+    "mean_abs_err": 2.4979505319111417e-05,
+    "int8_diff_fraction": 0.0004641089108910891,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_2937-1-0-0(CarHorn)": {
+    "max_abs_err": 0.0009641647338867188,
+    "mean_abs_err": 1.9078751528027034e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_7062-6-0-0(GunShot)": {
+    "max_abs_err": 0.0003643035888671875,
+    "mean_abs_err": 1.386025606995762e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_7913-3-0-0(DogBark)": {
+    "max_abs_err": 0.0011138916015625,
+    "mean_abs_err": 3.6748440528177835e-05,
+    "int8_diff_fraction": 0.0003094059405940594,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   },
+   "wav_99192-4-0-55(Drilling)": {
+    "max_abs_err": 0.000293731689453125,
+    "mean_abs_err": 1.2766772715171965e-05,
+    "int8_diff_fraction": 0.0001547029702970297,
+    "int8_max_diff": 1,
+    "values": 6464,
+    "frames": 101
+   }
+  },
+  "overall": {
+   "max_abs_err": 0.0037260055541992188,
+   "mean_abs_err": 3.754187264078582e-05,
+   "int8_diff_fraction": 0.00018564356435643565,
+   "int8_max_diff": 1,
+   "values": 64640,
+   "frames_per_clip": [
+    101
+   ]
+  },
+  "missing_clips": [],
+  "bit_exact_vs_host-q31": true
+ }
+}

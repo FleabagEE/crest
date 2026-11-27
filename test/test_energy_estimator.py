@@ -128,7 +128,8 @@ class DesignTests(unittest.TestCase):
         hop, table = ee.load_preprocessing()
         self.assertEqual(hop, 0.010)
         self.assertIn(("rp2040", 1), table)
-        self.assertAlmostEqual(table[("rp2040", 1)].window_s[2.0], 0.930424)
+        # NAS v1 front end (2026-11-27); the old value 0.930424 is kept under `legacy`, which the loader ignores.
+        self.assertAlmostEqual(table[("rp2040", 1)].window_s[2.0], 0.944239)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "p.yaml"
             path.write_text("hop_s: 0.01\nboards:\n  rpi4:\n    threads_1:\n      pending: true\n")

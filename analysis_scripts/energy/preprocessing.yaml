@@ -12,22 +12,43 @@
 # with duty = frame_s / hop_s.
 # Naive design: the whole window is computed after it ends; t = window_s[L] +
 # inference.
+#
+# MCU entries are for the NAS v1 front end (embedded-systme-project
+# crest_integration nas/data.py: librosa center=True with constant padding,
+# 101 frames per 1 s, per-mel z-score folded into the int8 quantization),
+# the default build of sketches/common/crest_logmel.h. Each MCU entry keeps
+# the old front end's numbers under `legacy` (CREST_LOGMEL_LEGACY=1: 98
+# frames per 1 s, no normalization); load_preprocessing() reads only
+# frame_s / window_s, so `legacy` is informational.
 
 hop_s: 0.010
 
 boards:
   rp2040:
     threads_1:
-      frame_s: 0.004626
+      frame_s: 0.004611
       window_s:
-        1: 0.460508
-        2: 0.930424
+        1: 0.474591
+        2: 0.944239
       source: >-
-        Nano RP2040 Connect, sketches/logmel_golden, integer q31 front end
-        (crest_logmel.h, bit-exact with the host build), PCM in RAM, 125 MHz,
-        2026-10-28: frame median over 98 frames; window medians of 5 runs
-        (98 / 198 frames + int8 quantization).
+        Nano RP2040 Connect, sketches/logmel_golden, NAS v1 integer q31 front end
+        (crest_logmel.h default build, bit-exact with the host build on 10 clips;
+        sample_64 manifest + trial_001 input quantization), PCM in RAM, 125 MHz,
+        2026-11-27: frame median over 101 frames; window medians of 5 runs
+        (101 / 201 frames + normalized int8 quantization).
+        results/board_dump_nas_v1_q31_20261127_092611.txt
+      legacy:
+        frame_s: 0.004626
+        window_s:
+          1: 0.460508
+          2: 0.930424
+        source: >-
+          Old front end (CREST_LOGMEL_LEGACY=1), 2026-10-28: frame median over 98
+          frames; window medians of 5 runs (98 / 198 frames + int8 quantization).
+          Re-measured 2026-11-02: 4.62 ms / 457.4 ms / 924.1 ms.
   rpi4:
+    # NOT re-measured for the NAS v1 front end: these are the OLD training
+    # repo's numpy log_mel (98 frames, no normalization).
     # Training repo's numpy log_mel on the Pi via
     # analysis_scripts/rpi4_latency_bench/run_pi_logmel_timing.py, with BLAS
     # threads matching the inference thread count.
@@ -52,10 +73,19 @@ boards:
     threads_1:
       frame_s: 0.000624
       window_s:
-        1: 0.062353
-        2: 0.125975
+        1: 0.064692
+        2: 0.128680
       source: >-
-        XIAO ESP32-S3 Sense, sketches/logmel_golden, the same integer q31 front end
-        (vendored kissfft, bit-exact with the host build on 10 clips), PCM in RAM,
-        240 MHz, Wi-Fi/BT off, 2026-11-02: frame median over 98 frames; window
-        medians of 5 runs.
+        XIAO ESP32-S3 Sense, sketches/logmel_golden, the same NAS v1 integer q31
+        front end (vendored kissfft, bit-exact with the host build on 10 clips),
+        PCM in RAM, 240 MHz, Wi-Fi/BT off, 2026-11-27: frame median over 101
+        frames; window medians of 5 runs.
+        results/xiao_esp32s3_board_dump_nas_v1_q31_20261127_110706.txt
+      legacy:
+        frame_s: 0.000624
+        window_s:
+          1: 0.062353
+          2: 0.125975
+        source: >-
+          Old front end (CREST_LOGMEL_LEGACY=1), 2026-11-02: frame median over 98
+          frames; window medians of 5 runs.
