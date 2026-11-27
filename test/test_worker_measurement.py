@@ -1,0 +1,98 @@
+# Copyright (c) 2026 UCLA Networked & Embedded Systems Laboratory
+# SPDX-License-Identifier: BSD-3-Clause
+"""Tests for the worker's latency feasibility rule (src/crest/worker_measurement.py)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+from crest import worker_energy as we
+from crest import worker_measurement as wm
+
+PREP = yaml.safe_load(we.estimator().DEFAULT_PREPROCESSING.read_text())
+
+
+def window_ms(board, L=1, threads=1):
+    """Log-mel time for a whole window from preprocessing.yaml, ms."""
+    return PREP["boards"][board][f"threads_{threads}"]["window_s"][L] * 1e3
+
+
+class LatencyRuleTests(unittest.TestCase):
+    """latency_ms = whole-window log-mel + inference; pass iff latency_ms <= 1000 * S."""
+
+    def test_valid_trial_gets_energy(self):
+        """ESP32-S3, SC_5_1s-like timing: passes, energy from energy_per_window_mj()."""
+        got = wm.latency_and_energy_fields("ESP32-S3", 0.032915, 1.0, 1.0)
+        self.assertEqual(got["measurement_status"], "valid")
+        self.assertEqual(got["measurement_failure_reason"], "")
+        self.assertAlmostEqual(got["logmel_latency_ms"], window_ms("esp32s3"))
+        self.assertAlmostEqual(got["inference_latency_ms"], 32.915)
+        self.assertAlmostEqual(got["latency_ms"], window_ms("esp32s3") + 32.915)
+        ref = we.energy_per_window_mj("ESP32-S3", 0.032915, 1.0, 1.0)
+        self.assertAlmostEqual(got["energy_mj"], ref.energy_mj)
+        self.assertEqual(got["energy_source"], "estimated")
+
+    def test_too_slow_is_latency_limit_with_latency_filled(self):
+        """RP2040, SC_5_1s timing: 474.6 + 663.1 ms > 1000 ms at S = 1 s."""
+        got = wm.latency_and_energy_fields("RP2040", 0.663101, 1.0, 1.0)
+        self.assertEqual(got["measurement_status"], "infeasible")
+        self.assertEqual(got["measurement_failure_reason"], "latency_limit")
+        self.assertAlmostEqual(got["latency_ms"], window_ms("rp2040") + 663.101)
+        self.assertAlmostEqual(got["logmel_latency_ms"], window_ms("rp2040"))
+        self.assertAlmostEqual(got["inference_latency_ms"], 663.101)
+        self.assertEqual(got["energy_mj"], "")
+        self.assertEqual(got["energy_source"], "")
+
+    def test_same_timing_passes_with_longer_stride(self):
+        """The same RP2040 timing passes at S = 2 s (L = 1 s) and gets an energy."""
+        got = wm.latency_and_energy_fields("RP2040", 0.663101, 1.0, 2.0)
+        self.assertEqual(got["measurement_status"], "valid")
+        self.assertGreater(got["energy_mj"], 0.0)
+
+    def test_energy_infeasible_is_reported_as_latency_limit(self):
+        """Latency rule passes but no time to sleep (S > L, t > S - L): InfeasibleTiming -> latency_limit."""
+        got = wm.latency_and_energy_fields("RP2040", 0.6, 1.0, 1.5)
+        self.assertLessEqual(got["latency_ms"], 1500.0)
+        self.assertEqual(got["measurement_status"], "infeasible")
+        self.assertEqual(got["measurement_failure_reason"], "latency_limit")
+        self.assertNotEqual(got["latency_ms"], "")
+        self.assertEqual(got["energy_mj"], "")
+
+    def test_limit_is_inclusive(self):
+        """latency_ms == 1000 * S passes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prep.yaml"
+            path.write_text("hop_s: 0.01\nboards:\n  esp32s3:\n    threads_1:\n      mel_bins: 64\n"
+                            "      frame_s: 0.0025\n      window_s: {1: 0.25}\n")
+            got = wm.latency_and_energy_fields("ESP32-S3", 0.75, 1.0, 1.0, preprocessing_path=path)
+            self.assertEqual(got["latency_ms"], 1000.0)
+            self.assertEqual(got["measurement_status"], "valid")
+
+    def test_missing_timing_is_an_error_not_zero(self):
+        """No 128-mel timing: error, latency and energy left blank."""
+        got = wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0, mel_bins=128)
+        self.assertEqual(got["measurement_status"], "error")
+        self.assertEqual(got["measurement_failure_reason"], "missing_logmel_timing")
+        self.assertEqual(got["latency_ms"], "")
+        self.assertEqual(got["logmel_latency_ms"], "")
+        self.assertEqual(got["energy_mj"], "")
+        self.assertAlmostEqual(got["inference_latency_ms"], 30.0)
+
+    def test_missing_window_length(self):
+        """No log-mel timing for a 1.5 s window."""
+        got = wm.latency_and_energy_fields("RP2040", 0.1, 1.5, 1.5)
+        self.assertEqual(got["measurement_status"], "error")
+        self.assertEqual(got["measurement_failure_reason"], "missing_logmel_timing")
+
+    def test_window_lookup(self):
+        """logmel_window_s reads window_s[L] for the board and threads."""
+        self.assertAlmostEqual(wm.logmel_window_s("RP2040", 1.0) * 1e3, window_ms("rp2040"))
+        self.assertAlmostEqual(wm.logmel_window_s("Pi4", 1.0, threads=4) * 1e3, window_ms("rpi4", threads=4))
+        with self.assertRaises(we.MissingLogmelTiming):
+            wm.logmel_window_s("RP2040", 1.0, threads=4)
+
+
+if __name__ == "__main__":
+    unittest.main()
