@@ -44,6 +44,12 @@ class TableTests(unittest.TestCase):
         committed = (ROOT_DIR / "sketches" / "common" / "crest_logmel_tables.h").read_text(encoding="utf-8")
         self.assertEqual(export_logmel_tables.render(export_logmel_tables.mel_matrix()), committed)
 
+    def test_committed_128_mel_tables_match_generator(self):
+        """The 128-mel header is exactly what the generator writes."""
+        path = export_logmel_tables.output_path(128)
+        self.assertEqual(path.name, "crest_logmel_tables_128.h")
+        self.assertEqual(export_logmel_tables.render(export_logmel_tables.mel_matrix(128)), path.read_text(encoding="utf-8"))
+
     def test_sparse_mel_reconstructs_matrix(self):
         # Sparse runs times the global scale must reproduce the float matrix to uint16 precision.
         """Validate sparse mel encoding."""

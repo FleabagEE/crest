@@ -102,10 +102,11 @@ def main() -> int:
     if esp32 and args.bits != 32:
         raise SystemExit("xiao_esp32s3 supports --bits 32 only (vendored q31 kissfft).")
     frontend = golden_logmel.frontend_from_args(args)
-    build_dir = golden_logmel.DEFAULT_BUILD_DIR / f"golden_{args.board}_q{args.bits - 1}_{frontend.mode}"
+    build_dir = golden_logmel.DEFAULT_BUILD_DIR / f"golden_{args.board}_q{args.bits - 1}_{frontend.mode}_{frontend.mels}"
     device = make_device(args.board, serial_port=args.port)
     sketch = stage(build_dir, args.seconds, args.wav, frontend, vendored=esp32)
-    defines = {"CREST_LOGMEL_FFT_BITS": args.bits, "CREST_LOGMEL_LEGACY": int(frontend.legacy)}
+    defines = {"CREST_LOGMEL_FFT_BITS": args.bits, "CREST_LOGMEL_LEGACY": int(frontend.legacy),
+               "CREST_LOGMEL_MELS": frontend.mels}
     if esp32:
         defines["CREST_LOGMEL_VENDORED_KISSFFT"] = 1
     result = arduino_base.compile_sketch(sketch_path=sketch, fqbn=device.spec.fqbn, build_defines=defines,
@@ -124,7 +125,7 @@ def main() -> int:
     lines = capture(args.port, args.timeout_s)
     golden_logmel.DEFAULT_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     prefix = "" if args.board == "rp2040" else f"{args.board}_"
-    tag = "" if frontend.legacy else "nas_v1_"
+    tag = "" if frontend.legacy else ("nas_v1_" if frontend.mels == 64 else f"nas_v1_{frontend.mels}mel_")
     dump = golden_logmel.DEFAULT_RESULTS_DIR / f"{prefix}board_dump_{tag}q{args.bits - 1}_{datetime.now():%Y%m%d_%H%M%S}.txt"
     dump.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
@@ -135,7 +136,7 @@ def main() -> int:
            "--seconds", str(args.seconds), "--frontend", args.frontend, "--training-repo", str(args.training_repo),
            "--nas-repo", str(args.nas_repo), "--json", str(dump.with_suffix(".json"))]
     if args.manifest is not None:
-        cmd += ["--manifest", str(args.manifest)]
+        cmd += ["--manifest", str(args.manifest), "--mels", str(frontend.mels)]
     if args.model is not None:
         cmd += ["--model", str(args.model)]
     elif args.input_scale is not None:

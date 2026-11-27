@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Integer-only log-mel front end matching the course-project training code:
 //   frame 400 / hop 160 at 16 kHz, periodic Hann, 512-point real FFT power
-//   spectrum, 64 Slaney mel bins, ln(max(mel, 1e-6)).
+//   spectrum, 64 or 128 Slaney mel bins (CREST_LOGMEL_MELS, default 64;
+//   tables in crest_logmel_tables.h / crest_logmel_tables_128.h),
+//   ln(max(mel, 1e-6)).
 //
 // Two front ends, selected at compile time:
 //   default (NAS v1, embedded-systme-project nas/data.py, extract()):
@@ -42,7 +44,17 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifndef CREST_LOGMEL_MELS
+#define CREST_LOGMEL_MELS 64
+#endif
+#if CREST_LOGMEL_MELS == 64
 #include "crest_logmel_tables.h"
+#elif CREST_LOGMEL_MELS == 128
+#include "crest_logmel_tables_128.h"
+#else
+#error "CREST_LOGMEL_MELS must be 64 or 128"
+#endif
+static_assert(CREST_LOGMEL_NUM_MELS == CREST_LOGMEL_MELS, "mel table header does not match CREST_LOGMEL_MELS");
 
 #ifndef CREST_LOGMEL_LEGACY
 #define CREST_LOGMEL_LEGACY 0

@@ -1,0 +1,55 @@
+{
+ "session": {
+  "ok": true,
+  "governors": [
+   "performance",
+   "performance",
+   "performance",
+   "performance"
+  ],
+  "cur_khz": [
+   "1800000",
+   "1800000",
+   "1800000",
+   "1800000"
+  ],
+  "throttled": "0x0",
+  "temp": "50.1'C"
+ },
+ "host_versions": {
+  "numpy": "1.26.4",
+  "librosa": "0.11.0",
+  "python": "3.11.17"
+ },
+ "input_scale": 0.025071043521165848,
+ "input_zero_point": -22,
+ "manifest": "analysis_scripts/rp2040_logmel/results/standin_128/standin_manifest_128.json",
+ "mel_bins": 128,
+ "runs": {
+  "1": {
+   "threads": "1",
+   "numpy": "2.2.4",
+   "librosa": "0.11.0",
+   "python": "3.13.5",
+   "frame_us_median": 6625.3,
+   "frame_us_min": 6560.3,
+   "frame_us_p95": 6686.8,
+   "frame_us_n": "500",
+   "window_1s_us_median": 15362.2,
+   "window_1s_us_min": 15295.0,
+   "window_1s_us_p95": 15459.1,
+   "window_1s_us_n": "50",
+   "window_2s_us_median": 23477.6,
+   "window_2s_us_min": 23400.4,
+   "window_2s_us_p95": 23606.2,
+   "window_2s_us_n": "50",
+   "check_shape": "101x128",
+   "throttled_before": "0x0",
+   "throttled_after": "0x0",
+   "temp_before": "50.6'C",
+   "temp_after": "52.5'C",
+   "check_int8_differ_vs_host": 0.0,
+   "check_int8_max_diff_vs_host": 0
+  }
+ }
+}

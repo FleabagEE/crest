@@ -21,9 +21,11 @@
 # frames per 1 s, no normalization); load_preprocessing() reads only
 # frame_s / window_s, so `legacy` is informational.
 #
-# mel_bins: the number of mel bins each entry was measured with. Every entry
-# so far is 64-mel; src/crest/worker_energy.py refuses other mel counts
-# instead of reusing a 64-mel timing.
+# mel_bins: the number of mel bins each entry was measured with. 64-mel entries
+# are keyed threads_<n>, others threads_<n>_mel<m>; load_preprocessing(path,
+# mel_bins) returns one mel count (default 64, so the selection runs, whose
+# models are all 64-mel, are unchanged). src/crest/worker_energy.py uses only
+# entries that state mel_bins and never reuses another mel count's timing.
 
 hop_s: 0.010
 
@@ -86,6 +88,22 @@ boards:
           (results/pi_logmel_timing_20261028_151632.json): performance governor,
           1.8 GHz, throttled 0x0, <= 47.2 C; frame = log_mel on 400 samples (median
           of 500); windows = medians of 50.
+    threads_1_mel128:
+      mel_bins: 128
+      frame_s: 0.00015210
+      window_s:
+        1: 0.0153622
+        2: 0.0234776
+      source: >-
+        NAS v1 front end at 128 mels (nas.data.extract(wave, 128) + per-mel
+        normalization + int8 quantization), same setup as the 64-mel entry
+        (~/crest-nas, librosa 0.11.0, 1 BLAS thread). 2026-11-27, performance governor
+        at 1.8 GHz, throttled 0x0 before and after, 50.6 -> 52.5 C. Window medians of 50
+        runs (1 s p95 15.459 ms); frame_s = 1 s window / 101 frames. A single-frame
+        librosa call takes 6.625 ms (not used, per-call overhead). Timing does not
+        depend on the normalization values; this run used stand-in stats (from the 5
+        golden clips), and the Pi's int8 output matched the host's exactly.
+        results/pi_logmel_nas_timing_128mel_20261127_150818.json
     threads_4:
       # Not re-measured for the NAS v1 front end (only 1 thread was measured), so
       # this entry is pending: the estimator skips it and the worker raises

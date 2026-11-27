@@ -35,6 +35,7 @@ import hashlib
 import json
 import logging
 import math
+import shutil
 import statistics
 import sys
 import time
@@ -150,10 +151,20 @@ def prepare_frontend(req: Request, workdir: Path) -> Dict[str, Any]:
             and zero_point == int(want.get("zero_point", 10 ** 9))):
         raise ValueError(f"model input quantization ({scale!r}, {zero_point}) != request {want}")
     mean, std = norm.load_stats(req.manifest_path)
+    mel_bins = int(req.request["mel_bins"])
+    if len(mean) != mel_bins:
+        raise ValueError(f"manifest has {len(mean)} mel bins, request {mel_bins}")
+    # The Slaney filter tables for the request's mel count (CREST_LOGMEL_MELS selects them on the board).
+    tables_name = "crest_logmel_tables.h" if mel_bins == 64 else f"crest_logmel_tables_{mel_bins}.h"
+    tables = REPO_ROOT / "sketches" / "common" / tables_name
+    if not tables.exists():
+        raise ValueError(f"no {mel_bins}-mel filter tables ({tables_name})")
+    shutil.copyfile(tables, workdir / tables_name)
     header = workdir / "crest_logmel_norm.h"
     header.write_text(norm.render(mean, std, scale, zero_point, {"manifest": req.manifest_path.name,
                                                                  "model": req.model_path.name}), encoding="utf-8")
-    return {"norm_header": str(header), "input_scale": scale, "input_zero_point": zero_point}
+    return {"norm_header": str(header), "mel_tables": str(workdir / tables_name), "crest_logmel_mels": mel_bins,
+            "input_scale": scale, "input_zero_point": zero_point}
 
 
 def invalid_reading(inference_s: Optional[float], samples_us) -> str:

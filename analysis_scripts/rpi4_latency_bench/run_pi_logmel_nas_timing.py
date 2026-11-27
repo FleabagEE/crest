@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("--input-scale", type=float, required=True)
     parser.add_argument("--input-zero-point", type=int, required=True)
     parser.add_argument("--threads", type=int, nargs="+", default=[1])
+    parser.add_argument("--mel-bins", type=int, default=64, help="Mel bins (the manifest must match).")
     args = parser.parse_args()
 
     device = RaspberryPi4Device(device_options={"host": args.host, "user": args.user, "python": args.python,
@@ -76,17 +77,18 @@ def main() -> int:
 
     # The remote command runs from inside `remote`, so the manifest is a bare file name there.
     common = ["--manifest", args.manifest.name, "--input-scale", repr(args.input_scale),
-              "--input-zero-point", str(args.input_zero_point)]
+              "--input-zero-point", str(args.input_zero_point), "--mel-bins", str(args.mel_bins)]
     host = subprocess.run([sys.executable, str(PI_SCRIPT), "--nas-dir", str(args.nas_repo), "--manifest",
                            str(args.manifest), "--input-scale", repr(args.input_scale), "--input-zero-point",
-                           str(args.input_zero_point), "--frame-runs", "5", "--window-runs", "3", "--warmup", "1"],
+                           str(args.input_zero_point), "--mel-bins", str(args.mel_bins),
+                           "--frame-runs", "5", "--window-runs", "3", "--warmup", "1"],
                           capture_output=True, text=True, check=True)
     host_kv = parse_kv(host.stdout)
     host_ref = np.frombuffer(base64.b64decode(host_kv["check_b64"]), np.int8)
 
     report = {"session": session, "host_versions": {k: host_kv.get(k) for k in ("numpy", "librosa", "python")},
               "input_scale": args.input_scale, "input_zero_point": args.input_zero_point,
-              "manifest": str(args.manifest), "runs": {}}
+              "manifest": str(args.manifest), "mel_bins": args.mel_bins, "runs": {}}
     for threads in args.threads:
         before = throttle_state(device)
         cmd = (f"cd {shlex.quote(remote)} && ~/{shlex.quote(args.python)} pi_logmel_nas_timing.py --nas-dir . "
@@ -110,7 +112,8 @@ def main() -> int:
               f"{run['check_int8_differ_vs_host'] * 100:.3f}% (max {run['check_int8_max_diff_vs_host']}); "
               f"throttled {run['throttled_before']} -> {run['throttled_after']}, "
               f"temp {run['temp_before']} -> {run['temp_after']}", flush=True)
-    out = DEFAULT_RESULTS_DIR / f"pi_logmel_nas_timing_{datetime.now():%Y%m%d_%H%M%S}.json"
+    tag = "" if args.mel_bins == 64 else f"{args.mel_bins}mel_"
+    out = DEFAULT_RESULTS_DIR / f"pi_logmel_nas_timing_{tag}{datetime.now():%Y%m%d_%H%M%S}.json"
     out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     print(f"results: {out}")
     return 0

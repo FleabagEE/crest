@@ -127,17 +127,20 @@ def _power(power_source: str, power_path: str, measured_path: str) -> Tuple[Dict
     return merged, tuple(provenance)
 
 
-@lru_cache(maxsize=4)
-def _preprocessing(path: str) -> Tuple[float, Dict[Tuple[str, int], Any], Dict[Tuple[str, int], Optional[int]]]:
-    """Estimator preprocessing table plus the mel count each entry was measured with."""
-    hop_s, table = estimator().load_preprocessing(Path(path))
+@lru_cache(maxsize=8)
+def _preprocessing(path: str, mel_bins: int) -> Tuple[float, Dict[Tuple[str, int], Any]]:
+    """The estimator's preprocessing table for ``mel_bins``, restricted to entries that state it.
+
+    The estimator counts an entry without ``mel_bins`` as 64-mel; the worker
+    does not assume that, so such entries are left out here.
+    """
+    hop_s, table = estimator().load_preprocessing(Path(path), mel_bins=int(mel_bins))
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    mels: Dict[Tuple[str, int], Optional[int]] = {}
-    for board, modes in data["boards"].items():
-        for key, entry in modes.items():
-            if (board, int(key.split("_")[1])) in table:
-                mels[(board, int(key.split("_")[1]))] = entry.get("mel_bins")
-    return hop_s, table, mels
+    explicit = {(board, int(key.split("_")[1]))
+                for board, modes in data["boards"].items() for key, entry in modes.items()
+                if not entry.get("pending") and entry.get("mel_bins") is not None
+                and int(entry["mel_bins"]) == int(mel_bins)}
+    return hop_s, {k: v for k, v in table.items() if k in explicit}
 
 
 def _uses_only_measured(provenance: Tuple[str, ...], board: str, threads: int, S_s: float, L_s: float) -> bool:
@@ -219,15 +222,11 @@ def energy_per_window_mj(
 
     preprocessing = None
     if design != "inference_only":
-        hop_s, table, mels = _preprocessing(str(preprocessing_path or ee.DEFAULT_PREPROCESSING))
+        hop_s, table = _preprocessing(str(preprocessing_path or ee.DEFAULT_PREPROCESSING), int(mel_bins))
         entry = table.get((key, int(threads)))
         if entry is None:
-            raise MissingLogmelTiming(f"no measured log-mel timing for {key} with threads={threads} "
-                                      f"(preprocessing.yaml)")
-        measured_mels = mels.get((key, int(threads)))
-        if measured_mels is None or int(measured_mels) != int(mel_bins):
             raise MissingLogmelTiming(f"no measured log-mel timing for {key} threads={threads} with "
-                                      f"{mel_bins} mel bins (measured: {measured_mels})")
+                                      f"{mel_bins} mel bins (preprocessing.yaml)")
         if design == "naive" and float(L) not in entry.window_s:
             raise MissingLogmelTiming(f"no measured {L:g} s window log-mel timing for {key} threads={threads}")
         preprocessing = (hop_s, table)

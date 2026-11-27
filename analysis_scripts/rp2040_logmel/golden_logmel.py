@@ -74,7 +74,7 @@ NORM_HEADER = "crest_logmel_norm.h"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import export_logmel_norm_tables as norm_tables  # noqa: E402
-from export_logmel_tables import N_MELS  # noqa: E402
+from export_logmel_tables import MEL_COUNTS, N_MELS  # noqa: E402
 
 
 @dataclass
@@ -89,6 +89,7 @@ class Frontend:
     input_scale: float = INPUT_SCALE
     input_zero_point: int = INPUT_ZERO_POINT
     source: Optional[Dict[str, Optional[str]]] = None
+    mels: int = N_MELS  # 64 or 128 (CREST_LOGMEL_MELS); legacy is 64 only
 
     @property
     def legacy(self) -> bool:
@@ -204,7 +205,7 @@ def reference(pcm: np.ndarray, frontend: Frontend) -> np.ndarray:
 
         audio = yaml.safe_load((frontend.training_repo / "configs" / "baseline.yaml").read_text())["audio"]
         return log_mel(waveform, audio)[..., 0]
-    return _import_nas(frontend.nas_repo).extract(waveform, N_MELS)
+    return _import_nas(frontend.nas_repo).extract(waveform, frontend.mels)
 
 
 def reference_int8(log_mel: np.ndarray, frontend: Frontend) -> np.ndarray:
@@ -226,9 +227,9 @@ def build_host(bits: int, build_dir: Path, frontend: Frontend, vendored: bool = 
     """
     build_dir.mkdir(parents=True, exist_ok=True)
     tag = "legacy" if frontend.legacy else "nas_v1"
-    binary = build_dir / f"host_logmel_q{bits - 1}_{tag}{'_vendored' if vendored else ''}"
+    binary = build_dir / f"host_logmel_q{bits - 1}_{tag}_{frontend.mels}{'_vendored' if vendored else ''}"
     sources = [str(SCRIPT_DIR / "host_logmel.cpp")]
-    extra = [f"-DCREST_LOGMEL_LEGACY={int(frontend.legacy)}"]
+    extra = [f"-DCREST_LOGMEL_LEGACY={int(frontend.legacy)}", f"-DCREST_LOGMEL_MELS={frontend.mels}"]
     includes = []
     if not frontend.legacy:
         norm_dir = build_dir / "norm"
@@ -352,17 +353,22 @@ def add_frontend_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", type=Path, default=None, help="int8 .tflite for the input quantization (nas_v1).")
     parser.add_argument("--input-scale", type=float, default=None)
     parser.add_argument("--input-zero-point", type=int, default=None)
+    parser.add_argument("--mels", type=int, choices=MEL_COUNTS, default=None,
+                        help="Mel bins (default: the manifest's; legacy 64).")
 
 
 def frontend_from_args(args: argparse.Namespace) -> Frontend:
     """Build the :class:`Frontend` from the parsed flags."""
     if args.frontend == "legacy":
+        if args.mels not in (None, N_MELS):
+            raise SystemExit("the legacy front end is 64-mel only")
         return Frontend(mode="legacy", training_repo=args.training_repo)
     if args.manifest is None:
         raise SystemExit("--frontend nas_v1 needs --manifest")
     mean, std = norm_tables.load_stats(args.manifest)
-    if len(mean) != N_MELS:
-        raise SystemExit(f"{args.manifest}: {len(mean)} mel bins, the front-end tables have {N_MELS}")
+    mels = args.mels or len(mean)
+    if len(mean) != mels or mels not in MEL_COUNTS:
+        raise SystemExit(f"{args.manifest}: {len(mean)} mel bins; --mels {mels}; front-end tables exist for {MEL_COUNTS}")
     if args.model is not None:
         scale, zero_point = norm_tables.model_input_quantization(args.model)
     elif args.input_scale is not None and args.input_zero_point is not None:
@@ -371,7 +377,7 @@ def frontend_from_args(args: argparse.Namespace) -> Frontend:
         raise SystemExit("--frontend nas_v1 needs --model, or --input-scale and --input-zero-point")
     source = {"manifest": str(args.manifest), "model": str(args.model) if args.model else None}
     return Frontend(mode="nas_v1", training_repo=args.training_repo, nas_repo=args.nas_repo, mean=mean, std=std,
-                    input_scale=scale, input_zero_point=zero_point, source=source)
+                    input_scale=scale, input_zero_point=zero_point, source=source, mels=mels)
 
 
 def parse_args() -> argparse.Namespace:

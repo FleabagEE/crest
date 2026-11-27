@@ -124,18 +124,25 @@ class Preprocessing:
     window_s: Dict[float, float]
 
 
-def load_preprocessing(path: Path = DEFAULT_PREPROCESSING) -> Tuple[float, Dict[Tuple[str, int], Preprocessing]]:
+def load_preprocessing(path: Path = DEFAULT_PREPROCESSING,
+                       mel_bins: int = 64) -> Tuple[float, Dict[Tuple[str, int], Preprocessing]]:
     """Load ``preprocessing.yaml``; returns ``(hop_s, {(board, threads): Preprocessing})``.
 
-    Entries marked ``pending`` (not measured yet) are left out.
+    Only entries measured with ``mel_bins`` mel bins are returned. Entry keys
+    are ``threads_<n>`` or ``threads_<n>_mel<m>``; an entry without
+    ``mel_bins`` counts as 64-mel (the original entries). Entries marked
+    ``pending`` (not measured yet) are left out.
     """
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     table: Dict[Tuple[str, int], Preprocessing] = {}
     for board, modes in data["boards"].items():
         for key, entry in modes.items():
-            if entry.get("pending"):
+            if entry.get("pending") or int(entry.get("mel_bins", 64)) != int(mel_bins):
                 continue
-            table[(board, int(key.split("_")[1]))] = Preprocessing(
+            threads = int(key.split("_")[1])
+            if (board, threads) in table:
+                raise ValueError(f"preprocessing.yaml: two {mel_bins}-mel entries for {board} threads={threads}")
+            table[(board, threads)] = Preprocessing(
                 frame_s=float(entry["frame_s"]),
                 window_s={float(k): float(v) for k, v in entry["window_s"].items()},
             )

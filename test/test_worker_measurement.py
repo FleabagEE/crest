@@ -108,6 +108,27 @@ class LatencyRuleTests(unittest.TestCase):
             self.assertNotEqual(got["latency_ms"], "")
             self.assertEqual(got["energy_mj"], "")
 
+    def test_timing_is_picked_by_mel_bins(self):
+        """64- and 128-mel timings are separate entries; the request's mel_bins picks one."""
+        pi64 = wm.logmel_window_s("Pi4", 1.0, mel_bins=64)
+        pi128 = wm.logmel_window_s("Pi4", 1.0, mel_bins=128)
+        self.assertAlmostEqual(pi64 * 1e3, PREP["boards"]["rpi4"]["threads_1"]["window_s"][1] * 1e3)
+        self.assertAlmostEqual(pi128 * 1e3, PREP["boards"]["rpi4"]["threads_1_mel128"]["window_s"][1] * 1e3)
+        self.assertGreater(pi128, pi64)
+        got = wm.latency_and_energy_fields("Pi4", 0.001, 1.0, 1.0, mel_bins=128)
+        self.assertAlmostEqual(got["logmel_latency_ms"], pi128 * 1e3)
+        self.assertEqual(got["measurement_status"], "valid")
+
+    def test_estimator_loader_filters_by_mel(self):
+        """The estimator's default stays 64-mel; 128 returns only 128-mel entries."""
+        ee = we.estimator()
+        _, t64 = ee.load_preprocessing()
+        _, t128 = ee.load_preprocessing(mel_bins=128)
+        self.assertAlmostEqual(t64[("rpi4", 1)].window_s[1.0], PREP["boards"]["rpi4"]["threads_1"]["window_s"][1])
+        self.assertAlmostEqual(t128[("rpi4", 1)].window_s[1.0],
+                               PREP["boards"]["rpi4"]["threads_1_mel128"]["window_s"][1])
+        self.assertNotIn(("rpi4", 4), t128)
+
     def test_window_lookup(self):
         """logmel_window_s reads window_s[L] for the board and threads."""
         self.assertAlmostEqual(wm.logmel_window_s("RP2040", 1.0) * 1e3, window_ms("rp2040"))

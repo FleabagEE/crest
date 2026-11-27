@@ -56,13 +56,11 @@ def logmel_window_s(board: str, L_s: float, mel_bins: int = 64, threads: int = 1
     """
     key = we.board_key(board)
     path = str(preprocessing_path or we.estimator().DEFAULT_PREPROCESSING)
-    _, table, mels = we._preprocessing(path)
+    _, table = we._preprocessing(path, int(mel_bins))
     entry = table.get((key, int(threads)))
     if entry is None:
-        raise we.MissingLogmelTiming(f"no measured log-mel timing for {key} with threads={threads}")
-    if mels.get((key, int(threads))) != int(mel_bins):
         raise we.MissingLogmelTiming(f"no measured log-mel timing for {key} threads={threads} with {mel_bins} mel "
-                                     f"bins (measured: {mels.get((key, int(threads)))})")
+                                     f"bins (preprocessing.yaml)")
     window = entry.window_s.get(float(L_s))
     if window is None:
         raise we.MissingLogmelTiming(f"no measured {float(L_s):g} s window log-mel timing for {key} threads={threads}")
