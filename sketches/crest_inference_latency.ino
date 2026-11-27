@@ -450,16 +450,22 @@ void setup() {
   model = tflite::GetModel(g_model);
 
 #if defined(ARDUINO_ARCH_ESP32)
-  // Every op used by the CREST DS-CNN exports and the course-project model grid
-  // (DS-CNN SC/DW, MobileNetV2Tiny); this TFLM has no AllOpsResolver.
-  static tflite::MicroMutableOpResolver<11> resolver;
+  // Every op used by the CREST DS-CNN exports, the course-project model grid
+  // (DS-CNN SC/DW, MobileNetV2Tiny) and the NAS host's allowed set (nas/model.py
+  // export(): CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, ADD, MEAN,
+  // MAX_POOL_2D, SOFTMAX, RESHAPE, RELU, QUANTIZE); this TFLM has no
+  // AllOpsResolver. Keep crest/hil_worker.py ESP32_OPS in sync.
+  static tflite::MicroMutableOpResolver<14> resolver;
   resolver.AddAdd();
   resolver.AddConv2D();
   resolver.AddDepthwiseConv2D();
   resolver.AddFullyConnected();
+  resolver.AddMaxPool2D();
   resolver.AddMean();
   resolver.AddPack();
+  resolver.AddQuantize();
   resolver.AddReduceMax();
+  resolver.AddRelu();
   resolver.AddReshape();
   resolver.AddShape();
   resolver.AddSoftmax();
