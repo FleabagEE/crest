@@ -73,6 +73,15 @@ USB_IDS = {"RP2040": ("2341", "005e"), "ESP32-S3": ("303a", "1001")}
 RP2040_STATIC_BASE = 50_512       # static RAM without the arena (memory.md 9)
 RP2040_RAM_CAP = 225_000          # CREST max_ram_bytes
 ESP32_INTERNAL_MAX_KB = 232       # dram0 link limit with the 14-op sketch (memory.md 17d)
+# Most static DRAM that links on the ESP32-S3: 232 KiB linked at 283,476 B,
+# 233 KiB overflowed dram0_0_seg by 96 B -> 283,476 + 1,024 - 96.
+ESP32_STATIC_DRAM_LIMIT = 284_404
+# RAM the deployed streaming pipeline adds besides the model and the runtime
+# (front-end buffers, 400-sample PCM history + mic read buffer, int8 feature
+# window outside the arena, front-end stack budget), bytes, by (platform, mel
+# bins). From analysis_scripts/hil_worker/README.md "Fixed runtime overhead".
+FRONTEND_OVERHEAD_BYTES = {("RP2040", 64): 27_348, ("RP2040", 128): 34_068,
+                           ("ESP32-S3", 64): 26_324, ("ESP32-S3", 128): 33_044}
 ESP32_PSRAM_MAX_KB = 4096
 PESSIMISTIC_MAC_PER_S = 1.0e6
 LOG = logging.getLogger("crest.hil_backends")
@@ -280,7 +289,13 @@ class McuBackend(Backend):
         plans = [("internal_sram", self._start_arena_kb(info["arena_estimate_bytes"]))]
         largest = {"internal_sram": (RP2040_RAM_CAP - RP2040_STATIC_BASE) // 1024 if self.platform == "RP2040"
                    else ESP32_INTERNAL_MAX_KB, "psram": ESP32_PSRAM_MAX_KB}
+        mel_bins = int(trial.request.get("mel_bins", 64)) if trial.request else 64
+        overhead = FRONTEND_OVERHEAD_BYTES.get((self.platform, mel_bins))
+        if overhead is None:
+            raise ValueError(f"no front-end RAM overhead for {self.platform} at {mel_bins} mel bins")
+        limit = RP2040_RAM_CAP if self.platform == "RP2040" else ESP32_STATIC_DRAM_LIMIT
         result: Dict[str, Any] = {}
+        deployed: Dict[str, Any] = {}
         while plans:
             memory, arena_kb = plans.pop(0)
             while True:
@@ -292,8 +307,20 @@ class McuBackend(Backend):
                     arena_kb += self.arena_step_kb
                     continue
                 break
-            # ESP32-S3 (agreed with Ping-Hung and Joseph): internal SRAM first, PSRAM fallback.
             memory_failure = result.get("reason") in ("arena_too_small", "ram_overflow")
+            if result.get("status") == "ok":
+                # RAM_pass under the deployed policy: model + runtime + the streaming front end must fit.
+                static_ram = int(result.get("ram_bytes") or 0)
+                used = int(result.get("arena_used_bytes") or 0)
+                internal = static_ram - arena_kb * 1024 + used if memory == "internal_sram" else static_ram
+                deployed = {"internal_static_ram_bytes": internal, "frontend_overhead_bytes": overhead,
+                            "deployed_internal_ram_bytes": internal + overhead, "limit_bytes": limit,
+                            "mel_bins": mel_bins, "fits": internal + overhead <= limit, "memory": memory}
+                attempts[-1]["deployed_fit"] = deployed
+                if not deployed["fits"]:
+                    memory_failure = True
+            # ESP32-S3 (agreed with Ping-Hung and Joseph): internal SRAM first, PSRAM fallback.
+            # The fallback also applies when the arena fits alone but not with the front end.
             if memory_failure and self.platform == "ESP32-S3" and memory == "internal_sram":
                 plans.append(("psram", ESP32_INTERNAL_MAX_KB))
         details = {"attempts": attempts, "arena_estimate_bytes": info["arena_estimate_bytes"],
@@ -302,7 +329,14 @@ class McuBackend(Backend):
                                      f"internal SRAM, static RAM <= {RP2040_RAM_CAP} B (CREST max_ram_bytes)"),
                    "total_macs": info["total_macs"], "port": port,
                    "build_cache": str(self.build_cache) if self.build_cache is not None else None}
+        details["deployed_ram"] = deployed
         reason = result.get("reason")
+        if result.get("status") == "ok" and not deployed.get("fits", False):
+            # The model ran, but model + runtime + front end exceed the board's RAM.
+            details.update(bench_reason="frontend_overhead_does_not_fit", memory_location=attempts[-1]["memory"],
+                           inference_s_measured=float(result["median_invoke_us"]) / 1e6)
+            return BoardResult("infeasible", "ram_limit", ram_pass=False, flash_bytes=result.get("flash_bytes"),
+                               details=details)
         if result.get("status") == "ok":
             samples = [float(v) for v in result.get("invoke_us") or []]
             median_us = float(result["median_invoke_us"])

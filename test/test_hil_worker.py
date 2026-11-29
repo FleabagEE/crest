@@ -221,6 +221,36 @@ class WorkerMockTests(unittest.TestCase):
         self.host.write_files(1, request, sample_trial=2)
         self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
 
+    def test_proxy_study_is_not_measured(self):
+        """HIL_write.md: only settings.environment.measurement == HIL studies are measured."""
+        self.script["default"] = {"inference_ms": 30.0}
+        config = yaml.safe_load((self.host.folder / "config.txt").read_text())
+        config["settings"]["environment"]["measurement"] = "proxy"
+        (self.host.folder / "config.txt").write_text(yaml.safe_dump(config, sort_keys=False))
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.assertIsNone(self.worker.poll_once())
+        self.assertIsNone(self.worker.poll_once())
+        self.assertEqual(self.mock.calls, [])
+        self.assertEqual(self.row(1)["measurement_status"], "pending")
+        events = [json.loads(l)["event"] for l in self.worker.journal.read_text().splitlines()]
+        self.assertEqual(events.count("not_hil_study"), 1)
+
+    def test_method_record_in_journal(self):
+        """Each trial's journal entry records how it was measured."""
+        self.script["default"] = {"inference_ms": 30.0}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        done = [json.loads(l) for l in self.worker.journal.read_text().splitlines() if '"measure_done"' in l][-1]
+        method = done["details"]["method"]
+        self.assertEqual(method["board"], "ESP32-S3")
+        self.assertIn("esp-tflite-micro", method["runtime"])
+        self.assertEqual(method["repetitions"], {"timed_runs": 10, "warmup_runs": 3})
+        self.assertIn("median of 10", method["aggregation"])
+        self.assertIn("not timed per trial", method["frontend_latency"]["method"])
+        self.assertIn("boards.esp32s3.threads_1", method["frontend_latency"]["method"])
+        self.assertTrue(method["frontend_latency"]["source"])
+        self.assertIn("estimated", method["energy_method"])
+
     def test_peak_ram_is_blank_by_default_and_journaled(self):
         """peak_ram_bytes stays blank unless enabled; the measured value is always in the journal."""
         self.script["default"] = {"inference_ms": 30.0, "peak_ram_bytes": 123456}
@@ -343,6 +373,30 @@ class McuClassificationTests(unittest.TestCase):
             self.assertEqual(result.details["bench_reason"], bench_reason)
         result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": "invoke_failed"}])
         self.assertTrue(result.ram_pass)
+
+    def test_frontend_overhead_counts_toward_ram_pass(self):
+        """RP2040: the model fits alone but not with the streaming front end -> ram_limit."""
+        near_cap = {"status": "ok", "median_invoke_us": 500000.0, "invoke_us": [500000] * 10,
+                    "arena_used_bytes": 150_000, "ram_bytes": 50_512 + 170 * 1024, "flash_bytes": 400000}
+        # deployed internal RAM = 50,512 + 150,000 = 200,512; + 27,348 overhead > 225,000
+        result, _ = self.run_with("RP2040", lambda memory: near_cap)
+        self.assertEqual((result.status, result.reason, result.ram_pass), ("infeasible", "ram_limit", False))
+        self.assertFalse(result.details["deployed_ram"]["fits"])
+        self.assertEqual(result.details["deployed_ram"]["frontend_overhead_bytes"], hb.FRONTEND_OVERHEAD_BYTES[("RP2040", 64)])
+        self.assertAlmostEqual(result.details["inference_s_measured"], 0.5)
+        small = dict(near_cap, arena_used_bytes=100_000)
+        result, _ = self.run_with("RP2040", lambda memory: small)  # 150,512 + 27,348 fits
+        self.assertEqual((result.status, result.ram_pass), ("ok", True))
+
+    def test_esp32_moves_to_psram_when_only_the_frontend_does_not_fit(self):
+        """ESP32-S3: internal arena runs but leaves no DRAM for the front end -> PSRAM arena."""
+        internal_full = {"status": "ok", "median_invoke_us": 80000.0, "invoke_us": [80000] * 10,
+                         "arena_used_bytes": 230 * 1024, "ram_bytes": 46_028 + 232 * 1024, "flash_bytes": 1000000}
+        psram_ok = dict(internal_full, ram_bytes=46_028, median_invoke_us=95000.0, invoke_us=[95000] * 10)
+        result, seen = self.run_with("ESP32-S3", lambda memory: internal_full if memory == "internal_sram" else psram_ok)
+        self.assertEqual([m for _, m in seen], ["internal_sram", "psram"])
+        self.assertEqual((result.status, result.ram_pass, result.details["memory_location"]), ("ok", True, "psram"))
+        self.assertAlmostEqual(result.inference_s, 0.095)
 
     def test_esp32_psram_fallback_counts_the_arena_once(self):
         too_small = {"status": "infeasible", "reason": "arena_too_small"}

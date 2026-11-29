@@ -23,6 +23,10 @@ hosts.
 
 ## What it does per request
 
+The worker only acts on studies whose `config.txt` has
+`settings.environment.measurement: HIL` (proxy studies write their own
+results). Other studies are skipped and logged once (`not_hil_study`).
+
 1. Takes the last `report.csv` row with `trial_status=active` and
    `measurement_status=pending`. It waits until `trial_NNN_config.json` and
    `trial_NNN_dummy.tflite` exist and match the row (HIL_write.md step 3):
@@ -231,9 +235,26 @@ Notes:
 - The host's activation peak is not the TFLM arena: the RP2040 arena adds
   scratch, per-channel quantization data and ~2 KiB. The ESP-NN arena was
   1.0-2.7x the RP2040 estimate on the model grid.
-- The RAM_pass the worker reports today covers the model + runtime only (the
-  latency sketch has no audio/front-end buffers). A model that just fits could
-  fail once these buffers are added.
+- **RAM_pass includes the streaming overhead** (decided 2026-11-29,
+  `FRONTEND_OVERHEAD_BYTES` in `crest/hil_backends.py`). RAM_pass=1 only if
+  static RAM with the arena at its used size + the streaming row above fits:
+  RP2040 225,000 B (CREST cap), ESP32-S3 284,404 B internal DRAM (link limit).
+  On the ESP32-S3, an internal arena that fits alone but not with the front end
+  moves to PSRAM. Otherwise the result is `infeasible` / `ram_limit`, with the
+  measured inference time in the journal (`inference_s_measured`). The Pi's
+  front end is negligible next to its 4 GiB and is not added.
 - The host's `ram_platform_kib` (RP2040 256 KiB, ESP32-S3 512 KiB) is a
   normalization reference. The worker's actual limits are RP2040 225,000 B
   static RAM (CREST cap) and ESP32-S3 232 KiB internal arena plus PSRAM.
+
+## Method record
+
+Every `measure_done` journal entry has `details.method`:
+
+- board, runtime and clock, threads;
+- memory policy and RAM_pass scope;
+- repetitions and aggregation (median of 10 timed runs after 3 warm-up runs);
+- how the front-end latency was obtained: the **per-board log-mel table**
+  (`preprocessing.yaml`, the exact entry and its measurement note), **not timed
+  per trial**, because the front end doesn't depend on the model;
+- the energy method (estimated streaming mode model, datasheet power, midpoint).

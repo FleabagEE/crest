@@ -52,6 +52,7 @@ from crest.worker_results import CommitOutcome, CsvReportSink, ResultSink
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORK_ROOT = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results"
+DEFAULT_PREPROCESSING = REPO_ROOT / "analysis_scripts" / "energy" / "preprocessing.yaml"
 PLATFORMS = ("RP2040", "ESP32-S3", "Pi4")
 # Timed and warm-up runs per measurement. crest.hil_warm_cache compiles with the
 # same values, because they are compile flags and select the build path.
@@ -211,6 +212,43 @@ def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float,
     return fields, details
 
 
+RUNTIMES = {
+    "RP2040": "TFLM (Chirale_TensorFlowLite 46da2f9, CMSIS-NN generic C) on arduino:mbed_nano@4.6.0, 125 MHz",
+    "ESP32-S3": "esp-tflite-micro 1.4.0 + ESP-NN 1.3.2 (esp32 core 3.3.12), 240 MHz, Wi-Fi/BT off",
+    "Pi4": "LiteRT (ai-edge-litert 2.3.0) + XNNPACK, performance governor 1.8 GHz",
+}
+
+
+def method_record(req: Request, result: hb.BoardResult, runs: int, warmup: int, report_peak_ram: bool) -> Dict[str, Any]:
+    """How this trial was measured (HIL_write.md step 4), for the journal."""
+    platform = req.row["platform"]
+    mel_bins = int(req.request["mel_bins"])
+    key = {"RP2040": "rp2040", "ESP32-S3": "esp32s3", "Pi4": "rpi4"}[platform]
+    entry_name = "threads_1" if mel_bins == 64 else f"threads_1_mel{mel_bins}"
+    prep = yaml.safe_load(DEFAULT_PREPROCESSING.read_text(encoding="utf-8"))
+    entry = (prep.get("boards", {}).get(key) or {}).get(entry_name) or {}
+    return {
+        "board": platform,
+        "runtime": RUNTIMES[platform],
+        "threads": 1,
+        "memory_policy": (result.details or {}).get("memory_policy",
+                                                    "LiteRT process memory (RAM_pass = model loaded and ran)"),
+        "ram_pass_scope": ("model + runtime + streaming front end (FRONTEND_OVERHEAD_BYTES) <= board limit"
+                           if platform != "Pi4" else "model loaded and ran (front end negligible vs 4 GiB)"),
+        "repetitions": {"timed_runs": runs, "warmup_runs": warmup},
+        "aggregation": f"inference = median of {runs} timed invoke() runs after {warmup} warm-up runs",
+        "frontend_latency": {
+            "method": ("per-board log-mel table, not timed per trial (the front end does not depend on the model): "
+                       f"analysis_scripts/energy/preprocessing.yaml boards.{key}.{entry_name}.window_s[L]"),
+            "source": " ".join(str(entry.get("source", "")).split()),
+        },
+        "energy_method": ("estimated: streaming mode model (estimate_energy.py), datasheet power ranges "
+                          "(board_power.yaml), energy_mj = midpoint of the low/high range"),
+        "latency_rule": "latency_ms = whole-window log-mel + inference <= 1000 * S_s",
+        "peak_ram_reported": report_peak_ram,
+    }
+
+
 class Worker:
     """Poll one run folder and measure each pending request once."""
 
@@ -225,6 +263,7 @@ class Worker:
         self.runs, self.warmup = runs, warmup
         self.sink_factory = sink_factory or CsvReportSink
         self.report_peak_ram = report_peak_ram
+        self._skipped_run: Optional[str] = None
         self.done: Set[Tuple[str, str, str]] = set()
         self.journal = self.workdir / "worker_journal.jsonl"
 
@@ -235,18 +274,33 @@ class Worker:
             handle.write(json.dumps(entry, default=str) + "\n")
         LOG.info("%s %s", event, {k: v for k, v in values.items() if k != "details"})
 
-    def run_id(self) -> Optional[str]:
-        """Run ID from config.txt, or None if not present yet."""
+    def config(self) -> Optional[Dict[str, Any]]:
+        """config.txt, or None if not present yet."""
         path = self.folder / "config.txt"
         if not path.exists():
             return None
-        return str(yaml.safe_load(path.read_text(encoding="utf-8"))["run_id"])
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def run_id(self) -> Optional[str]:
+        """Run ID from config.txt, or None if not present yet."""
+        config = self.config()
+        return None if config is None else str(config["run_id"])
+
+    def is_hil_study(self, config: Mapping[str, Any]) -> bool:
+        """HIL_write.md: run only for settings.environment.measurement == HIL (proxy studies
+        write their own results, and the worker must not race them)."""
+        mode = ((config.get("settings") or {}).get("environment") or {}).get("measurement")
+        if mode != "HIL" and self._skipped_run != config.get("run_id"):
+            self._skipped_run = config.get("run_id")
+            self._log("not_hil_study", run_id=config.get("run_id"), measurement=mode)
+        return mode == "HIL"
 
     def poll_once(self) -> Optional[CommitOutcome]:
         """Handle at most one pending request; return the commit outcome if one was measured."""
-        run_id = self.run_id()
-        if run_id is None:
+        config = self.config()
+        if config is None or not self.is_hil_study(config):
             return None
+        run_id = str(config["run_id"])
         report = self.protocol.Report(self.folder, run_id)
         try:
             rows = report.read()
@@ -293,6 +347,7 @@ class Worker:
                                     details={"worker_reason": "worker_exception", "error": f"{type(exc).__name__}: {exc}"})
         fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram)
         details["frontend"] = frontend
+        details["method"] = method_record(req, result, self.runs, self.warmup, self.report_peak_ram)
         outcome = self.sink_factory(self.protocol, self.folder, run_id).commit(req.row, fields)
         self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
                   outcome=outcome.outcome, outcome_detail=outcome.detail, fields=fields, details=details)
