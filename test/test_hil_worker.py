@@ -103,8 +103,11 @@ class WorkerMockTests(unittest.TestCase):
         self.script = {}
         self.hook = None
         self.mock = hb.MockBackend(self.script, on_measure=lambda trial: self.hook and self.hook(trial))
+        self.present = {"RP2040": True, "ESP32-S3": True}
         self.worker = hw.Worker(self.host.folder, self.p, {p: self.mock for p in hw.PLATFORMS},
-                                Path(self.tmp.name) / "work", runs=10, warmup=3)
+                                Path(self.tmp.name) / "work", runs=10, warmup=3,
+                                board_present=lambda platform: self.present.get(platform, True),
+                                recover_wait_s=0.2, recover_poll_s=0.05)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -220,6 +223,41 @@ class WorkerMockTests(unittest.TestCase):
         self.assertEqual(self.mock.calls, [])
         self.host.write_files(1, request, sample_trial=2)
         self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+
+    def test_board_that_does_not_come_back_is_quarantined(self):
+        """Guard 2: after a failure the board must reappear; if not, no dispatch + alert, until it is back."""
+        self.script["trial:1"] = {"error": "inference_error"}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.present["ESP32-S3"] = False
+        with self.assertLogs("crest.hil_worker", level="ERROR") as logs:
+            self.worker.poll_once()
+        self.assertIn("ALERT", logs.output[0])
+        self.assertIn("ESP32-S3", self.worker.quarantined)
+        self.host.finalize(1)
+        self.script["trial:2"] = {"inference_ms": 30.0}
+        self.host.publish(2, "ESP32-S3", sample_trial=2)
+        calls = len(self.mock.calls)
+        self.worker.poll_once()
+        r = self.row(2)
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("error", "connection_error"))
+        self.assertEqual(len(self.mock.calls), calls)  # not dispatched
+        self.host.finalize(2)
+        self.present["ESP32-S3"] = True  # replugged
+        self.script["trial:3"] = {"inference_ms": 30.0}
+        self.host.publish(3, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        self.assertEqual(self.row(3)["measurement_status"], "valid")
+        self.assertNotIn("ESP32-S3", self.worker.quarantined)
+        events = [json.loads(l)["event"] for l in self.worker.journal.read_text().splitlines()]
+        self.assertIn("ALERT_board_unavailable", events)
+        self.assertIn("board_released", events)
+
+    def test_board_that_comes_back_is_not_quarantined(self):
+        self.script["default"] = {"error": "device_timeout"}
+        self.host.publish(1, "RP2040")
+        self.worker.poll_once()
+        self.assertEqual(self.worker.quarantined, {})
+        self.assertIn("board_recovered_after_failure", self.worker.journal.read_text())
 
     def test_proxy_study_is_not_measured(self):
         """HIL_write.md: only settings.environment.measurement == HIL studies are measured."""

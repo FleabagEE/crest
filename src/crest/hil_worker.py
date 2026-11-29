@@ -56,6 +56,9 @@ DEFAULT_PREPROCESSING = REPO_ROOT / "analysis_scripts" / "energy" / "preprocessi
 PLATFORMS = ("RP2040", "ESP32-S3", "Pi4")
 # Timed and warm-up runs per measurement. crest.hil_warm_cache compiles with the
 # same values, because they are compile flags and select the build path.
+# Guard 2: after these MCU failures, wait this long for the board's USB ID to reappear.
+RECOVERY_CHECK_REASONS = ("device_timeout", "inference_error", "connection_error", "deployment_error")
+RECOVER_WAIT_S = 30.0
 DEFAULT_RUNS = 10
 DEFAULT_WARMUP = 3
 LOG = logging.getLogger("crest.hil_worker")
@@ -255,7 +258,9 @@ class Worker:
     def __init__(self, folder: Path, protocol: ModuleType, backends: Mapping[str, hb.Backend], workdir: Path,
                  runs: int = DEFAULT_RUNS, warmup: int = DEFAULT_WARMUP,
                  sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None,
-                 report_peak_ram: bool = False):
+                 report_peak_ram: bool = False,
+                 board_present: Optional[Callable[[str], bool]] = None,
+                 recover_wait_s: float = RECOVER_WAIT_S, recover_poll_s: float = 1.0):
         self.folder = Path(folder)
         self.protocol = protocol
         self.backends = dict(backends)
@@ -264,6 +269,10 @@ class Worker:
         self.sink_factory = sink_factory or CsvReportSink
         self.report_peak_ram = report_peak_ram
         self._skipped_run: Optional[str] = None
+        # Guard 2: USB boards that did not come back after a failure.
+        self.board_present = board_present or (lambda platform: hb.find_port(platform) is not None)
+        self.recover_wait_s, self.recover_poll_s = recover_wait_s, recover_poll_s
+        self.quarantined: Dict[str, Dict[str, Any]] = {}
         self.done: Set[Tuple[str, str, str]] = set()
         self.journal = self.workdir / "worker_journal.jsonl"
 
@@ -331,7 +340,11 @@ class Worker:
         try:
             frontend = prepare_frontend(req, trial_dir)
             backend = self.backends.get(platform)
-            if backend is None:
+            if platform in self.quarantined and not self._released(platform):
+                result = hb.BoardResult("error", "connection_error", details={
+                    "worker_reason": "board_quarantined", "quarantine": self.quarantined[platform],
+                    "error": f"{platform} did not come back on USB after an earlier failure; not dispatched"})
+            elif backend is None:
                 result = hb.BoardResult("error", "deployment_error",
                                         details={"worker_reason": "no_backend", "error": f"no backend configured for {platform}"})
             else:
@@ -345,6 +358,7 @@ class Worker:
             frontend = {}
             result = hb.BoardResult("error", "deployment_error",
                                     details={"worker_reason": "worker_exception", "error": f"{type(exc).__name__}: {exc}"})
+        self._check_recovery(platform, result, req)
         fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram)
         details["frontend"] = frontend
         details["method"] = method_record(req, result, self.runs, self.warmup, self.report_peak_ram)
@@ -352,6 +366,36 @@ class Worker:
         self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
                   outcome=outcome.outcome, outcome_detail=outcome.detail, fields=fields, details=details)
         return outcome
+
+    def _check_recovery(self, platform: str, result: hb.BoardResult, req: Request) -> None:
+        """Guard 2: after an MCU failure, the board must reappear on USB, else quarantine it with an alert."""
+        if platform not in hb.USB_IDS or result.status != "error" or result.reason not in RECOVERY_CHECK_REASONS:
+            return
+        if (result.details or {}).get("worker_reason") == "board_quarantined":
+            return
+        deadline = time.monotonic() + self.recover_wait_s
+        while True:
+            if self.board_present(platform):
+                self._log("board_recovered_after_failure", platform=platform, trial=req.row["trial_num"],
+                          reason=result.reason)
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(self.recover_poll_s)
+        self.quarantined[platform] = {"since": time.strftime("%Y-%m-%dT%H:%M:%S"), "trial": req.row["trial_num"],
+                                      "attempt": req.row["attempt_id"], "reason": result.reason,
+                                      "waited_s": self.recover_wait_s}
+        LOG.error("ALERT: %s did not come back on USB within %.0f s after %s (trial %s); no more trials are "
+                  "dispatched to it until it reappears. Power-cycle or replug it.", platform, self.recover_wait_s,
+                  result.reason, req.row["trial_num"])
+        self._log("ALERT_board_unavailable", platform=platform, **self.quarantined[platform])
+
+    def _released(self, platform: str) -> bool:
+        """A quarantined board that is back on USB is released (logged)."""
+        if self.board_present(platform):
+            self._log("board_released", platform=platform, quarantine=self.quarantined.pop(platform))
+            return True
+        return False
 
     def run(self, poll_s: float = 2.0, idle_exit_s: Optional[float] = None, max_measurements: Optional[int] = None):
         """Poll until stopped (or idle for ``idle_exit_s``, or after ``max_measurements``)."""
@@ -409,6 +453,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--report-peak-ram", action="store_true",
                         help="Fill peak_ram_bytes (MCU: static RAM incl. the used arena; Pi: runner RSS growth). "
                              "Default: blank until the scope is agreed with the host; always in the journal.")
+    parser.add_argument("--recover-wait-s", type=float, default=RECOVER_WAIT_S,
+                        help="After an MCU failure, how long the board's USB ID may take to reappear before it is "
+                             "quarantined (alert; no more trials until it is back).")
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
     parser.add_argument("--pi-attempts", type=int, default=4, help="SSH attempts per Pi request before connection_error.")
@@ -427,7 +474,7 @@ def main(argv=None) -> int:
     protocol = nas_protocol.load_protocol(args.protocol)
     workdir = args.workdir or DEFAULT_WORK_ROOT / args.run_dir.resolve().name
     worker = Worker(args.run_dir, protocol, build_backends(args), workdir, runs=args.runs, warmup=args.warmup,
-                    report_peak_ram=args.report_peak_ram)
+                    report_peak_ram=args.report_peak_ram, recover_wait_s=args.recover_wait_s)
     LOG.info("worker: run_dir=%s protocol=%s workdir=%s backends=%s", args.run_dir, protocol.LOADED_FROM, workdir,
              sorted(worker.backends))
     worker.run(args.poll_s, args.idle_exit_s, args.max_measurements)

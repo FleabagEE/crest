@@ -258,3 +258,29 @@ Every `measure_done` journal entry has `details.method`:
   (`preprocessing.yaml`, the exact entry and its measurement note), **not timed
   per trial**, because the front end doesn't depend on the model;
 - the energy method (estimated streaming mode model, datasheet power, midpoint).
+
+## Board hangs: watchdog and recovery check
+
+- **Watchdog** (`sketches/crest_inference_latency.ino`, `CREST_WATCHDOG_MS`):
+  armed after `START`, fed after every `Invoke()`. ESP32-S3: IDF task watchdog,
+  30 s. RP2040: pico-sdk watchdog, 8 s (hardware limit ~8.3 s). A hung or
+  crashed inference reboots the board. After the reboot the sketch prints
+  `status=infeasible reason=watchdog_reset` (or `panic_reset`) next to
+  `DUT READY`. The bench reconnects to the re-enumerated port, reads that
+  reason, and the worker reports `error` / `inference_error`. Verified on the
+  ESP32-S3 with `CREST_TEST_HANG=1` and a 5 s watchdog. The RP2040 path
+  compiles and links but is untested on hardware.
+- **Clean failure:** the bench stops as soon as the sketch prints a
+  `status=infeasible` line (before, it waited out the whole serial timeout,
+  ~10 min per failed arena on the ESP32-S3). It also reopens a serial port
+  that dropped mid-run; if the port never returns, the result is
+  `connection_error`.
+- **Arena retries** use TFLM's `missing: N`: next arena = current + N + 4 KiB,
+  moving to PSRAM once that exceeds 232 KiB on the ESP32-S3.
+- **Recovery check (guard 2):** after an MCU `device_timeout`,
+  `inference_error`, `connection_error` or `deployment_error`, the worker waits
+  up to `--recover-wait-s` (30 s) for the board's USB ID to reappear. If it
+  doesn't, the board is quarantined: an `ALERT` goes to the log and the
+  journal (`ALERT_board_unavailable`), and later requests for that platform
+  get `error` / `connection_error` without being dispatched. When the board
+  reappears it is released automatically (`board_released`).

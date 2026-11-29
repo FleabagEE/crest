@@ -1,0 +1,17 @@
+2026-11-29 14:03:58.337020: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-11-29 14:03:59.004128: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+2026-11-29 14:04:03.151481: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+xxd not found on PATH or doesn't support names; convert_to_cpp_model will use Python fallback.
+/root/miniforge3/envs/crest/lib/python3.11/site-packages/tensorflow/lite/python/interpreter.py:457: UserWarning:     Warning: tf.lite.Interpreter is deprecated and is scheduled for deletion in
+    TF 2.20. Please use the LiteRT interpreter from the ai_edge_litert package.
+    See the [migration guide](https://ai.google.dev/edge/litert/migration)
+    for details.
+    
+  warnings.warn(_INTERPRETER_DELETION_WARNING)
+{"trial": 4, "board": "ESP32-S3", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 597.4095000000001, "arena_used_bytes": 815836, "static_ram_bytes": 46168, "peak_ram_bytes": 862004, "memory_location": "psram", "wall_s": 86.2}
+{"trial": 4, "board": "ESP32-S3", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 596.647, "arena_used_bytes": 815836, "static_ram_bytes": 46168, "peak_ram_bytes": 862004, "memory_location": "psram", "wall_s": 68.6}
+| Trial | Board | Ops | Inference dummy ms | trained ms | diff % | RAM metric | dummy | trained | diff % |
+|---|---|---|---|---|---|---|---|---|---|
+| 004 | ESP32-S3 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 597.410 | 596.647 | -0.13 | arena used B | 815,836 | 815,836 | +0.00 |
+| | | | | | | static RAM B (psram/psram) | 46,168 | 46,168 | +0.00 |

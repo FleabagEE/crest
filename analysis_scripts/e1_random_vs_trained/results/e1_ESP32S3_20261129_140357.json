@@ -1,0 +1,211 @@
+{
+ "pilot": "analysis_scripts/hil_worker/results/inputs/pilot_joint_4",
+ "runs": 10,
+ "warmup": 3,
+ "records": [
+  {
+   "trial": 4,
+   "board": "ESP32-S3",
+   "variant": "dummy",
+   "model": "trial_004_dummy.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 597.4095000000001,
+   "samples_us": [
+    597419.0,
+    597431.0,
+    597398.0,
+    597421.0,
+    597407.0,
+    597402.0,
+    597398.0,
+    597414.0,
+    597380.0,
+    597412.0
+   ],
+   "arena_used_bytes": 815836,
+   "arena_kb": 801,
+   "static_ram_bytes": 46168,
+   "memory_location": "psram",
+   "peak_ram_bytes": 862004,
+   "flash_bytes": 1044050,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 46168,
+    "frontend_overhead_bytes": 26324,
+    "deployed_internal_ram_bytes": 72492,
+    "limit_bytes": 284404,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "psram"
+   },
+   "wall_s": 86.2,
+   "details": {
+    "attempts": [
+     {
+      "status": "infeasible",
+      "reason": "arena_too_small",
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_140405.txt",
+      "arena_used_bytes": null,
+      "wall_s": 27.83961089799959,
+      "upload_s": 12.9,
+      "arena_kb": 232,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": 578140
+     },
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a801_psram_20261129_140433.txt",
+      "arena_used_bytes": 815836,
+      "wall_s": 50.280343612999786,
+      "upload_s": 12.8,
+      "arena_kb": 801,
+      "memory": "psram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 46168,
+       "frontend_overhead_bytes": 26324,
+       "deployed_internal_ram_bytes": 72492,
+       "limit_bytes": 284404,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "psram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 782944,
+    "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
+    "total_macs": 28090176,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 46168,
+     "frontend_overhead_bytes": 26324,
+     "deployed_internal_ram_bytes": 72492,
+     "limit_bytes": 284404,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "psram"
+    },
+    "memory_location": "psram",
+    "arena_kb": 801,
+    "arena_used_bytes": 815836,
+    "static_ram_bytes": 46168,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "PSRAM arena: heap-allocated, not in static DRAM; added once"
+   }
+  },
+  {
+   "trial": 4,
+   "board": "ESP32-S3",
+   "variant": "trained",
+   "model": "trial_004_trained.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 596.647,
+   "samples_us": [
+    596643.0,
+    596656.0,
+    596631.0,
+    596652.0,
+    596639.0,
+    596646.0,
+    596648.0,
+    596656.0,
+    596630.0,
+    596665.0
+   ],
+   "arena_used_bytes": 815836,
+   "arena_kb": 801,
+   "static_ram_bytes": 46168,
+   "memory_location": "psram",
+   "peak_ram_bytes": 862004,
+   "flash_bytes": 1045538,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 46168,
+    "frontend_overhead_bytes": 26324,
+    "deployed_internal_ram_bytes": 72492,
+    "limit_bytes": 284404,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "psram"
+   },
+   "wall_s": 68.6,
+   "details": {
+    "attempts": [
+     {
+      "status": "infeasible",
+      "reason": "arena_too_small",
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_140523.txt",
+      "arena_used_bytes": null,
+      "wall_s": 30.037830254001165,
+      "upload_s": 18.2,
+      "arena_kb": 232,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": 578140
+     },
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a801_psram_20261129_140553.txt",
+      "arena_used_bytes": 815836,
+      "wall_s": 38.24478405800073,
+      "upload_s": 18.1,
+      "arena_kb": 801,
+      "memory": "psram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 46168,
+       "frontend_overhead_bytes": 26324,
+       "deployed_internal_ram_bytes": 72492,
+       "limit_bytes": 284404,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "psram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 782944,
+    "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
+    "total_macs": 28090176,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 46168,
+     "frontend_overhead_bytes": 26324,
+     "deployed_internal_ram_bytes": 72492,
+     "limit_bytes": 284404,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "psram"
+    },
+    "memory_location": "psram",
+    "arena_kb": 801,
+    "arena_used_bytes": 815836,
+    "static_ram_bytes": 46168,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "PSRAM arena: heap-allocated, not in static DRAM; added once"
+   }
+  }
+ ]
+}
