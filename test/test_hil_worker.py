@@ -367,7 +367,8 @@ class McuClassificationTests(unittest.TestCase):
         cases = {"compile_failed": ("error", "compile_error"), "upload_failed": ("error", "deployment_error"),
                  "invoke_failed": ("error", "inference_error"), "timeout_no_telemetry": ("error", "device_timeout"),
                  "flash_overflow": ("infeasible", "flash_limit"), "ram_overflow": ("infeasible", "ram_limit"),
-                 "serial_disconnected": ("error", "connection_error"), "no_results_file": ("error", "deployment_error")}
+                 "serial_disconnected": ("error", "connection_error"), "no_results_file": ("error", "deployment_error"),
+                 "watchdog_reset": ("error", "inference_error"), "panic_reset": ("error", "inference_error")}
         for bench_reason, want in cases.items():
             result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": bench_reason}] * 40)
             self.assertEqual((result.status, result.reason), want, bench_reason)
@@ -404,7 +405,8 @@ class McuClassificationTests(unittest.TestCase):
         ok = {"status": "ok", "median_invoke_us": 80000.0, "invoke_us": [80000] * 10, "arena_used_bytes": 300000,
               "ram_bytes": 60000, "flash_bytes": 1000000}
         result, seen = self.run_with("ESP32-S3", lambda memory: too_small if memory == "internal_sram" else ok)
-        self.assertEqual(seen[-1], (hb.ESP32_INTERNAL_MAX_KB, "psram"))
+        # PSRAM starts where the internal walk would have continued (no smaller arena retried).
+        self.assertEqual(seen[-1], (hb.ESP32_INTERNAL_MAX_KB + 32, "psram"))
         self.assertEqual(seen[-2][0], hb.ESP32_INTERNAL_MAX_KB)  # internal walked up to its limit first
         self.assertTrue(all(m == "internal_sram" for _, m in seen[:-1]))
         self.assertEqual((result.status, result.ram_pass), ("ok", True))
@@ -413,6 +415,114 @@ class McuClassificationTests(unittest.TestCase):
         result, seen = self.run_with("ESP32-S3", lambda memory: too_small if memory == "internal_sram"
                                      else {"status": "infeasible", "reason": "psram_alloc_failed"})
         self.assertEqual((result.status, result.reason, result.ram_pass), ("infeasible", "ram_limit", False))
+
+
+class ArenaSizingTests(unittest.TestCase):
+    """The next arena comes from TFLM's "missing: N", not fixed steps."""
+
+    def test_next_arena_from_missing(self):
+        self.assertEqual(hb.next_arena_kb(264, 545_372, 32), 264 + 533 + hb.ARENA_MARGIN_KB)
+        self.assertEqual(hb.next_arena_kb(64, None, 32), 96)
+
+    def test_missing_is_read_from_the_results_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.txt"
+            path.write_text("#   DUT READY\n#   Failed to resize buffer. Requested: 806912, available 261540, missing: 545372\n")
+            self.assertEqual(hb.tflm_missing_bytes({"path": str(path)}), 545_372)
+            path.write_text("no allocation message\n")
+            self.assertIsNone(hb.tflm_missing_bytes({"path": str(path)}))
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (sample models)")
+class EspArenaJumpTests(unittest.TestCase):
+    """trial-004-like case: internal SRAM can't hold it; one jump into PSRAM sized from 'missing'."""
+
+    def test_jumps_into_psram(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            log = tmp / "attempt.txt"
+            log.write_text("Failed to resize buffer. Requested: 806912, available 261540, missing: 545372\n")
+            ok = {"status": "ok", "median_invoke_us": 900000.0, "invoke_us": [900000] * 10, "arena_used_bytes": 830_000,
+                  "ram_bytes": 46_160, "flash_bytes": 1_040_000}
+
+            class Scripted(hb.McuBackend):
+                def _attempt(self, candidate, info, arena_kb, memory, runs, warmup, port, out_dir):
+                    self.seen.append((arena_kb, memory))
+                    need_kb = 232 + 533
+                    return ok if memory == "psram" and arena_kb >= need_kb else \
+                        {"status": "infeasible", "reason": "arena_too_small", "path": str(log)}
+            backend = Scripted("ESP32-S3", port="/dev/null", build_cache=tmp / "cache")
+            backend.seen = []
+            result = backend.measure(hb.Trial("ESP32-S3", 4, "a", SAMPLE / "trial_002_dummy.tflite", {}, tmp), 10, 3)
+            self.assertEqual(result.status, "ok")
+            self.assertEqual(result.details["memory_location"], "psram")
+            self.assertLessEqual(len(backend.seen), 3, backend.seen)  # internal start, one jump, PSRAM
+
+
+class SerialReadTests(unittest.TestCase):
+    """hil_protocol.run_dut_only stops on a terminal line and survives a reboot that drops the port."""
+
+    class FakeSerial:
+        def __init__(self, script):
+            self.script = list(script)
+            self.written = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def readline(self):
+            if not self.script:
+                return b""
+            item = self.script.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return (item + "\n").encode()
+
+        def write(self, data):
+            self.written.append(data)
+
+        def flush(self):
+            pass
+
+        def reset_input_buffer(self):
+            pass
+
+        @property
+        def in_waiting(self):
+            return 0
+
+        def close(self):
+            pass
+
+    def run_with(self, sessions, timeout=5.0):
+        from unittest.mock import patch
+        import serial as pyserial
+        from crest import hil_protocol
+        opened = iter([self.FakeSerial(s) for s in sessions])
+        with patch("crest.hil_protocol.serial.Serial", side_effect=lambda *a, **k: next(opened)):
+            return hil_protocol.run_dut_only(dut_port="/dev/fake", baud_rate=115200, dut_ready_timeout_s=1.0,
+                                             dut_timer_timeout_s=timeout), pyserial
+
+    def test_stops_on_infeasible_line_without_waiting_for_the_timeout(self):
+        import time
+        start = time.monotonic()
+        log, _ = self.run_with([["DUT READY", "Failed to resize buffer. missing: 1000",
+                                 "board=x model=m run=0 invoke_us=-1 status=infeasible reason=arena_too_small"]], timeout=30)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertTrue(any("reason=arena_too_small" in l for l in log))
+
+    def test_reconnects_after_a_reset_and_reads_the_reboot_reason(self):
+        import serial as pyserial
+        log, _ = self.run_with([
+            ["DUT READY", pyserial.SerialException("device reports readiness to read but returned no data")],
+            ["DUT READY", "board=x model=m run=0 invoke_us=-1 status=infeasible reason=watchdog_reset"],
+        ], timeout=10)
+        self.assertTrue(any(l.startswith("HIL_SERIAL_DISCONNECT") for l in log))
+        self.assertIn("HIL_SERIAL_RECONNECTED", log)
+        self.assertTrue(any("reason=watchdog_reset" in l for l in log))
 
 
 class FakePiBench:

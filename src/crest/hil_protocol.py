@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 import serial
 
@@ -29,6 +29,12 @@ WAIT_HEARTBEAT_S = 5.0
 
 RUNS_RE = re.compile(r"^runs:\s*(?P<value>\d+)$", re.IGNORECASE)
 TIMER_PREFIX = "timer output:"
+# Lines that end a DUT-only measurement early: the sketch reported a terminal
+# failure (crest_inference_latency.ino ReportInfeasibleAndHalt / boot-time
+# reset report) and will never print the timer line.
+DUT_TERMINAL_MARKERS = ("status=infeasible",)
+# How long to wait for a DUT's serial port to reappear after it dropped.
+DUT_RECONNECT_S = 20.0
 
 
 @dataclass
@@ -225,8 +231,9 @@ def _read_until_prefix(
     log: List[str],
     *,
     stage: Optional[str] = None,
+    stop_markers: Sequence[str] = (),
 ) -> bool:
-    """Read until a line begins with a prefix.
+    """Read until a line begins with a prefix (or contains a stop marker).
 
     Parameters
     ----------
@@ -240,11 +247,14 @@ def _read_until_prefix(
         List to append all decoded lines.
     stage : str, optional
         Human-readable label used in progress logging.
+    stop_markers : sequence of str, optional
+        Substrings that end the wait early, e.g. ``status=infeasible``: the
+        DUT reported a terminal failure and will not print the prefix line.
 
     Returns
     -------
     bool
-        True if a matching line is observed before timeout.
+        True if a matching line (or a stop marker) is observed before timeout.
     """
     stage_label = stage or f"prefix '{prefix}'"
     prefix_lower = prefix.lower()
@@ -290,6 +300,14 @@ def _read_until_prefix(
                 "hil_protocol: received %s after %.1fs",
                 stage_label,
                 time.monotonic() - started_at,
+            )
+            return True
+        if any(marker in line for marker in stop_markers):
+            logger.info(
+                "hil_protocol: DUT reported a terminal status while waiting for %s after %.1fs: %s",
+                stage_label,
+                time.monotonic() - started_at,
+                line,
             )
             return True
     return False
@@ -512,14 +530,55 @@ def run_dut_only(
             )
         logger.info("hil_protocol: sending START to DUT (%s)", dut_port)
         _send_line(dut, CMD_START)
-        _read_until_prefix(
-            dut,
-            TIMER_PREFIX,
-            dut_timer_timeout_s,
-            dut_log,
-            stage="DUT timer output",
-        )
+        deadline = time.monotonic() + dut_timer_timeout_s
+        try:
+            _read_until_prefix(
+                dut,
+                TIMER_PREFIX,
+                dut_timer_timeout_s,
+                dut_log,
+                stage="DUT timer output",
+                stop_markers=DUT_TERMINAL_MARKERS,
+            )
+            return dut_log
+        except serial.SerialException as exc:
+            dut_log.append(f"HIL_SERIAL_DISCONNECT: {exc}")
+            logger.warning("hil_protocol: DUT serial dropped (%s); waiting for it to come back", exc)
+    # The DUT disconnected mid-measurement (e.g. a watchdog or crash reset that
+    # re-enumerates USB). Reopen it and keep reading until the same deadline,
+    # so a reboot reason it reports (status=infeasible reason=watchdog_reset)
+    # is still captured.
+    while time.monotonic() < deadline:
+        reopened = _reopen_serial(dut_port, baud_rate, min(DUT_RECONNECT_S, max(0.0, deadline - time.monotonic())))
+        if reopened is None:
+            dut_log.append("HIL_SERIAL_RECONNECT_FAILED")
+            break
+        dut_log.append("HIL_SERIAL_RECONNECTED")
+        with reopened as dut:
+            try:
+                _read_until_prefix(
+                    dut,
+                    TIMER_PREFIX,
+                    max(0.1, deadline - time.monotonic()),
+                    dut_log,
+                    stage="DUT timer output (after reconnect)",
+                    stop_markers=DUT_TERMINAL_MARKERS,
+                )
+                break
+            except serial.SerialException as exc:
+                dut_log.append(f"HIL_SERIAL_DISCONNECT: {exc}")
     return dut_log
+
+
+def _reopen_serial(port: str, baud_rate: int, wait_s: float) -> Optional[serial.Serial]:
+    """Open ``port`` once it exists again, within ``wait_s`` seconds; None if it doesn't."""
+    give_up = time.monotonic() + wait_s
+    while time.monotonic() < give_up:
+        try:
+            return serial.Serial(port, baudrate=baud_rate, timeout=0.1)
+        except (serial.SerialException, OSError):
+            time.sleep(0.5)
+    return None
 
 
 def run_handshake(

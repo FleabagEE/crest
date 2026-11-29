@@ -157,6 +157,26 @@ def find_port(platform: str) -> Optional[str]:
     return None
 
 
+TFLM_MISSING_RE = re.compile(r"missing:\s*(\d+)")
+ARENA_MARGIN_KB = 4
+
+
+def tflm_missing_bytes(result: Mapping[str, Any]) -> Optional[int]:
+    """TFLM's "Failed to resize buffer ... missing: N" from an attempt's results file, if any."""
+    path = result.get("path")
+    if not path or not Path(path).exists():
+        return None
+    found = TFLM_MISSING_RE.findall(Path(path).read_text(encoding="utf-8", errors="replace"))
+    return int(found[-1]) if found else None
+
+
+def next_arena_kb(arena_kb: int, missing: Optional[int], step_kb: int) -> int:
+    """Arena for the next attempt: current + TFLM's missing bytes + a margin, or + step_kb."""
+    if missing:
+        return arena_kb + math.ceil(missing / 1024) + ARENA_MARGIN_KB
+    return arena_kb + step_kb
+
+
 class Backend:
     """Interface."""
 
@@ -207,7 +227,11 @@ class McuBackend(Backend):
             return {"status": "infeasible", "reason": "serial_disconnected" if disconnected else "no_results_file",
                     "path": str(output), "log": str(log), "wall_s": wall_s}
         parsed = bench.parse_results_file(output)
-        upload = re.findall(r"upload_s=([0-9.]+)", output.read_text(encoding="utf-8"))
+        text = output.read_text(encoding="utf-8")
+        if parsed.get("status") != "ok" and "HIL_SERIAL_RECONNECT_FAILED" in text:
+            # The board dropped off USB mid-run and never came back (hil_protocol reconnect gave up).
+            parsed["reason"] = "serial_disconnected"
+        upload = re.findall(r"upload_s=([0-9.]+)", text)
         parsed.update(log=str(log), wall_s=wall_s, upload_s=float(upload[-1]) if upload else None)
         return parsed
 
@@ -302,16 +326,23 @@ class McuBackend(Backend):
         limit = RP2040_RAM_CAP if self.platform == "RP2040" else ESP32_STATIC_DRAM_LIMIT
         result: Dict[str, Any] = {}
         deployed: Dict[str, Any] = {}
+        psram_start_kb = ESP32_INTERNAL_MAX_KB
         while plans:
             memory, arena_kb = plans.pop(0)
             while True:
                 result = self._attempt(candidate, info, arena_kb, memory, runs, warmup, port, out_dir)
+                missing = tflm_missing_bytes(result)
                 attempts.append({k: result.get(k) for k in ("status", "reason", "path", "arena_used_bytes", "wall_s",
                                                             "upload_s")}
-                                | {"arena_kb": arena_kb, "memory": memory})
-                if result.get("reason") == "arena_too_small" and arena_kb + self.arena_step_kb <= largest[memory]:
-                    arena_kb += self.arena_step_kb
-                    continue
+                                | {"arena_kb": arena_kb, "memory": memory, "tflm_missing_bytes": missing})
+                if result.get("reason") == "arena_too_small":
+                    # Size the next arena from TFLM's own "missing: N" report (one jump instead of
+                    # fixed steps); fall back to the fixed step when the log has no such line.
+                    next_kb = next_arena_kb(arena_kb, missing, self.arena_step_kb)
+                    if next_kb <= largest[memory]:
+                        arena_kb = next_kb
+                        continue
+                    psram_start_kb = max(ESP32_INTERNAL_MAX_KB, next_kb)
                 break
             memory_failure = result.get("reason") in ("arena_too_small", "ram_overflow")
             if result.get("status") == "ok":
@@ -328,7 +359,7 @@ class McuBackend(Backend):
             # ESP32-S3 (agreed with Ping-Hung and Joseph): internal SRAM first, PSRAM fallback.
             # The fallback also applies when the arena fits alone but not with the front end.
             if memory_failure and self.platform == "ESP32-S3" and memory == "internal_sram":
-                plans.append(("psram", ESP32_INTERNAL_MAX_KB))
+                plans.append(("psram", psram_start_kb))
         details = {"attempts": attempts, "arena_estimate_bytes": info["arena_estimate_bytes"],
                    "memory_policy": ("internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM"
                                      if self.platform == "ESP32-S3" else
@@ -373,6 +404,11 @@ class McuBackend(Backend):
             return BoardResult("error", "compile_error", details=details)
         if reason == "upload_failed":
             return BoardResult("error", "deployment_error", details=details)
+        if reason in ("watchdog_reset", "panic_reset"):
+            # The board hung or crashed during the measurement and rebooted (sketch watchdog);
+            # HIL_write.md: invocation fails or device resets -> error / inference_error.
+            return BoardResult("error", "inference_error", ram_pass=None, flash_bytes=result.get("flash_bytes"),
+                               details=details)
         if reason in ("invoke_failed", "warmup_invoke_failed"):
             # The sketch reports invoke failures after AllocateTensors() succeeded, so the fit is confirmed.
             return BoardResult("error", "inference_error", ram_pass=True, flash_bytes=result.get("flash_bytes"),

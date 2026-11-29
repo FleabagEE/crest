@@ -150,6 +150,40 @@
 #endif
 #define CREST_MIC_SAMPLE_RATE 16000
 #endif
+// Hardware watchdog for the measurement phase (after START): a hung or
+// crashed Invoke() reboots the board instead of leaving it halted with USB
+// gone. Fed after every Invoke(); 0 disables it. After such a reboot the
+// sketch reports `status=infeasible reason=watchdog_reset` (or panic_reset on
+// the ESP32-S3) next to DUT READY, so the host gets a clean reason.
+// RP2040 hardware limit: ~8.3 s per feed. The ESP32-S3 uses the IDF task watchdog.
+#ifndef CREST_WATCHDOG_MS
+#if defined(ARDUINO_ARCH_ESP32)
+#define CREST_WATCHDOG_MS 30000
+#else
+#define CREST_WATCHDOG_MS 8000
+#endif
+#endif
+#if CREST_WATCHDOG_MS > 0
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#elif defined(ARDUINO_ARCH_MBED_RP2040) || defined(ARDUINO_NANO_RP2040_CONNECT)
+#define CREST_WATCHDOG_RP2040 1
+extern "C" {
+#include "hardware/watchdog.h"
+#include "hardware/structs/watchdog.h"
+#include "hardware/address_mapped.h"
+}
+#if CREST_WATCHDOG_MS > 8300
+#error "RP2040 watchdog timeout is limited to ~8.3 s"
+#endif
+#endif
+#endif
+
+#ifndef CREST_TEST_HANG
+#define CREST_TEST_HANG 0
+#endif
+
 #if defined(ARDUINO_XIAO_ESP32S3)
 // The XIAO ESP32-S3 user LED (GPIO21) is active-low.
 #define CREST_LED_ON LOW
@@ -231,10 +265,67 @@ void PrintRunLine(int run, long invoke, long preprocess) {
   Serial.println(" status=ok");
 }
 
-// Report an infeasible candidate and park the MCU. No `timer output:` line is
-// printed, so the host classifies the attempt as a failure instead of
-// recording a latency.
-void ReportInfeasibleAndHalt(int run, const char* reason) {
+// --- Watchdog -------------------------------------------------------------
+bool g_watchdog_armed = false;
+
+void WatchdogArm() {
+#if CREST_WATCHDOG_MS > 0 && defined(ARDUINO_ARCH_ESP32)
+  esp_task_wdt_config_t config = {};
+  config.timeout_ms = CREST_WATCHDOG_MS;
+  config.idle_core_mask = 0;
+  config.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&config) == ESP_ERR_INVALID_STATE) {
+    esp_task_wdt_init(&config);
+  }
+  g_watchdog_armed = esp_task_wdt_add(nullptr) == ESP_OK;
+#elif CREST_WATCHDOG_MS > 0 && defined(CREST_WATCHDOG_RP2040)
+  watchdog_enable(CREST_WATCHDOG_MS, true);
+  g_watchdog_armed = true;
+#endif
+}
+
+inline void WatchdogFeed() {
+  if (!g_watchdog_armed) return;
+#if CREST_WATCHDOG_MS > 0 && defined(ARDUINO_ARCH_ESP32)
+  esp_task_wdt_reset();
+#elif CREST_WATCHDOG_MS > 0 && defined(CREST_WATCHDOG_RP2040)
+  watchdog_update();
+#endif
+}
+
+void WatchdogDisarm() {
+  if (!g_watchdog_armed) return;
+#if CREST_WATCHDOG_MS > 0 && defined(ARDUINO_ARCH_ESP32)
+  esp_task_wdt_delete(nullptr);
+#elif CREST_WATCHDOG_MS > 0 && defined(CREST_WATCHDOG_RP2040)
+  hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+#endif
+  g_watchdog_armed = false;
+}
+
+// Why the last reset happened, if it was a watchdog or a crash; nullptr otherwise.
+const char* AbnormalResetReason() {
+#if CREST_WATCHDOG_MS > 0 && defined(ARDUINO_ARCH_ESP32)
+  switch (esp_reset_reason()) {
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_WDT:
+      return "watchdog_reset";
+    case ESP_RST_PANIC:
+      return "panic_reset";
+    default:
+      return nullptr;
+  }
+#elif CREST_WATCHDOG_MS > 0 && defined(CREST_WATCHDOG_RP2040)
+  // Only a watchdog *timeout* armed by watchdog_enable(), not a deliberate
+  // watchdog_reboot() (picotool / bootloader reboots).
+  return watchdog_enable_caused_reboot() ? "watchdog_reset" : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+void PrintInfeasibleLine(int run, const char* reason) {
   PrintRunPrefix(run);
   Serial.print(" invoke_us=-1 preprocess_us=-1 arena_used_bytes=");
   Serial.print(arena_used_bytes);
@@ -243,6 +334,14 @@ void ReportInfeasibleAndHalt(int run, const char* reason) {
   Serial.print(" arena_bytes=");
   Serial.println(static_cast<unsigned long>(kTensorArenaSize));
   Serial.flush();
+}
+
+// Report an infeasible candidate and park the MCU. No `timer output:` line is
+// printed, so the host classifies the attempt as a failure instead of
+// recording a latency.
+void ReportInfeasibleAndHalt(int run, const char* reason) {
+  WatchdogDisarm();
+  PrintInfeasibleLine(run, reason);
   while (true) {
     delay(1000);
   }
@@ -479,10 +578,22 @@ void setup() {
   interpreter = &static_interpreter;
 
 #if !CREST_POWER_STATE
+  // After a watchdog / crash reboot, say so next to every DUT READY: a host
+  // that reconnects mid-measurement stops on this line with a clean reason.
+  const char* abnormal_reset = AbnormalResetReason();
   Serial.println(CREST_DUT_READY);
+  if (abnormal_reset) PrintInfeasibleLine(0, abnormal_reset);
   while (!WaitForStartCommand(kStartCommandTimeoutMs)) {
     Serial.println(CREST_DUT_READY);
+    if (abnormal_reset) PrintInfeasibleLine(0, abnormal_reset);
   }
+  // Measurement phase: arm the watchdog before allocation and inference.
+  WatchdogArm();
+#if CREST_TEST_HANG
+  // Test hook: hang without feeding the watchdog (proves the reboot path).
+  while (true) {
+  }
+#endif
 #endif
 
 #if CREST_ARENA_IN_PSRAM
@@ -510,10 +621,12 @@ void setup() {
     ReportInfeasibleAndHalt(0, "unsupported_input_type");
   }
 
+  WatchdogFeed();
   for (int i = 0; i < kWarmupRuns; ++i) {
     if (interpreter->Invoke() != kTfLiteOk) {
       ReportInfeasibleAndHalt(0, "warmup_invoke_failed");
     }
+    WatchdogFeed();
   }
 
 #if CREST_POWER_STATE
@@ -527,6 +640,7 @@ void setup() {
     const uint32_t start_us = micros();
     const TfLiteStatus status = interpreter->Invoke();
     invoke_us[i] = micros() - start_us;
+    WatchdogFeed();
     if (status != kTfLiteOk) {
       invoke_failed = true;
       break;
@@ -534,6 +648,7 @@ void setup() {
     ++runs_completed;
   }
 
+  WatchdogDisarm();
   uint64_t total_us = 0;
   for (int i = 0; i < runs_completed; ++i) {
     PrintRunLine(i + 1, static_cast<long>(invoke_us[i]), kUnavailable);
