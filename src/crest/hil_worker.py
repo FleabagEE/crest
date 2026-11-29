@@ -35,6 +35,7 @@ import hashlib
 import json
 import logging
 import math
+import statistics
 import sys
 import time
 from dataclasses import dataclass
@@ -105,19 +106,24 @@ def verify_request(folder: Path, row: Mapping[str, str]) -> Request:
         request = json.loads(json_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise NotReady(f"{base}: request JSON not complete ({exc})") from exc
+    # HIL_write.md step 3: run ID, trial number, attempt ID, platform, mel bins and
+    # architecture ID between row and request; the model's SHA-256 against both
+    # the CSV model_hash and the JSON dummy_sha256.
     checks = {
         "run_id": (str(request.get("run_id")), row["run_id"]),
         "trial_num": (str(request.get("trial_num")), row["trial_num"]),
         "attempt_id": (str(request.get("attempt_id")), row["attempt_id"]),
         "platform": (str(request.get("platform")), row["platform"]),
-        "dummy_sha256": (str(request.get("dummy_sha256")), row["model_hash"]),
+        "mel_bins": (str(request.get("mel_bins")), row["mel_bins"]),
+        "architecture_id": (str(request.get("architecture_id")), row["architecture_id"]),
     }
     for name, (got, want) in checks.items():
         if got != want:
             raise NotReady(f"{base}: JSON {name} {got!r} != CSV {want!r}")
     digest = sha256(model_path)
-    if digest != row["model_hash"]:
-        raise NotReady(f"{base}: dummy model SHA-256 {digest[:12]} != {row['model_hash'][:12]} (not synced yet?)")
+    for name, want in (("CSV model_hash", row["model_hash"]), ("JSON dummy_sha256", str(request.get("dummy_sha256")))):
+        if digest != want:
+            raise NotReady(f"{base}: dummy model SHA-256 {digest[:12]} != {name} {want[:12]} (not synced yet?)")
     if row["platform"] not in PLATFORMS:
         raise NotReady(f"{base}: unknown platform {row['platform']!r}")
     manifest_path = folder / str(request.get("feature_manifest") or f"features_{row['mel_bins']}/manifest.json")
@@ -146,8 +152,32 @@ def prepare_frontend(req: Request, workdir: Path) -> Dict[str, Any]:
     return {"norm_header": str(header), "input_scale": scale, "input_zero_point": zero_point}
 
 
-def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Hardware CSV columns for a board result, and details for the log."""
+def invalid_reading(inference_s: Optional[float], samples_us) -> str:
+    """Why an inference reading cannot be trusted, or ``""``.
+
+    The time must be finite and >= 0. Per-run samples, when a backend returns
+    them (the Pi bench does not), must be finite, >= 0 and have that time as
+    their median (within 0.5 us).
+    """
+    if inference_s is None or not math.isfinite(inference_s) or inference_s < 0:
+        return f"inference time {inference_s!r} is not a finite time >= 0"
+    if samples_us:
+        if not all(math.isfinite(v) and v >= 0 for v in samples_us):
+            return "per-run samples contain a nonfinite or negative value"
+        median = statistics.median(samples_us)
+        if abs(median - inference_s * 1e6) > 0.5:
+            return f"median of samples {median} us != reported {inference_s * 1e6} us"
+    return ""
+
+
+def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float,
+                    report_peak_ram: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Hardware CSV columns for a board result, and details for the journal.
+
+    ``peak_ram_bytes`` is written only with ``report_peak_ram`` (its scope is not
+    agreed with the host yet: MCU static RAM incl. the used arena, Pi RSS growth);
+    the value always goes to the journal.
+    """
     fields: Dict[str, Any] = {
         "measurement_status": "error", "RAM_pass": "", "peak_ram_bytes": "", "flash_bytes": "",
         "logmel_latency_ms": "", "inference_latency_ms": "", "latency_ms": "", "energy_mj": "",
@@ -155,17 +185,27 @@ def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float) -> T
     }
     if result.ram_pass is not None:
         fields["RAM_pass"] = int(result.ram_pass)
-    if result.peak_ram_bytes is not None:
+    if result.peak_ram_bytes is not None and report_peak_ram:
         fields["peak_ram_bytes"] = int(result.peak_ram_bytes)
     if result.flash_bytes is not None:
         fields["flash_bytes"] = int(result.flash_bytes)
-    details: Dict[str, Any] = {"board": result.details}
+    details: Dict[str, Any] = {"board": result.details, "peak_ram_bytes_measured": result.peak_ram_bytes,
+                               "peak_ram_reported": bool(report_peak_ram)}
     if result.status != "ok":
         fields.update(measurement_status=result.status, measurement_failure_reason=result.reason)
         return fields, details
+    t = result.inference_s
+    problem = invalid_reading(t, result.samples_us)
+    if problem:
+        # HIL_write.md: invalid, nonfinite, negative or inconsistent readings -> error / invalid_measurement.
+        fields.update(measurement_status="error", measurement_failure_reason="invalid_measurement")
+        details["invalid"] = problem
+        return fields, details
+    limit = req.request.get("energy_limit_mj")
     latency = wm.latency_and_energy_fields(
-        req.row["platform"], result.inference_s, float(req.request["L_s"]), float(req.request["S_s"]),
-        mel_bins=int(req.request["mel_bins"]), threads=1)
+        req.row["platform"], t, float(req.request["L_s"]), float(req.request["S_s"]),
+        mel_bins=int(req.request["mel_bins"]), threads=1,
+        energy_limit_mj=None if limit is None else float(limit))
     details["latency"] = latency.pop("details")
     fields.update(latency)
     return fields, details
@@ -176,13 +216,15 @@ class Worker:
 
     def __init__(self, folder: Path, protocol: ModuleType, backends: Mapping[str, hb.Backend], workdir: Path,
                  runs: int = DEFAULT_RUNS, warmup: int = DEFAULT_WARMUP,
-                 sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None):
+                 sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None,
+                 report_peak_ram: bool = False):
         self.folder = Path(folder)
         self.protocol = protocol
         self.backends = dict(backends)
         self.workdir = Path(workdir)
         self.runs, self.warmup = runs, warmup
         self.sink_factory = sink_factory or CsvReportSink
+        self.report_peak_ram = report_peak_ram
         self.done: Set[Tuple[str, str, str]] = set()
         self.journal = self.workdir / "worker_journal.jsonl"
 
@@ -236,18 +278,20 @@ class Worker:
             frontend = prepare_frontend(req, trial_dir)
             backend = self.backends.get(platform)
             if backend is None:
-                result = hb.BoardResult("error", "board_config_error",
-                                        details={"error": f"no backend configured for {platform}"})
+                result = hb.BoardResult("error", "deployment_error",
+                                        details={"worker_reason": "no_backend", "error": f"no backend configured for {platform}"})
             else:
                 result = backend.measure(hb.Trial(platform, int(req.row["trial_num"]), req.row["attempt_id"],
                                                   req.model_path, req.request, trial_dir), self.runs, self.warmup)
         except (ValueError, KeyError) as exc:  # request and model disagree (input quantization, fields)
             frontend = {}
-            result = hb.BoardResult("error", "request_mismatch", details={"error": f"{type(exc).__name__}: {exc}"})
+            result = hb.BoardResult("error", "deployment_error",
+                                    details={"worker_reason": "request_mismatch", "error": f"{type(exc).__name__}: {exc}"})
         except Exception as exc:  # a worker bug must not stop the loop
             frontend = {}
-            result = hb.BoardResult("error", "worker_error", details={"error": f"{type(exc).__name__}: {exc}"})
-        fields, details = hardware_fields(result, req, time.monotonic() - started)
+            result = hb.BoardResult("error", "deployment_error",
+                                    details={"worker_reason": "worker_exception", "error": f"{type(exc).__name__}: {exc}"})
+        fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram)
         details["frontend"] = frontend
         outcome = self.sink_factory(self.protocol, self.folder, run_id).commit(req.row, fields)
         self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
@@ -307,6 +351,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                              "(default: analysis_scripts/hil_worker/results/build_cache).")
     parser.add_argument("--no-build-cache", action="store_true",
                         help="Stage and build every MCU trial in a fresh directory (slower; for comparison).")
+    parser.add_argument("--report-peak-ram", action="store_true",
+                        help="Fill peak_ram_bytes (MCU: static RAM incl. the used arena; Pi: runner RSS growth). "
+                             "Default: blank until the scope is agreed with the host; always in the journal.")
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
     parser.add_argument("--pi-attempts", type=int, default=4, help="SSH attempts per Pi request before connection_error.")
@@ -324,7 +371,8 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)
     protocol = nas_protocol.load_protocol(args.protocol)
     workdir = args.workdir or DEFAULT_WORK_ROOT / args.run_dir.resolve().name
-    worker = Worker(args.run_dir, protocol, build_backends(args), workdir, runs=args.runs, warmup=args.warmup)
+    worker = Worker(args.run_dir, protocol, build_backends(args), workdir, runs=args.runs, warmup=args.warmup,
+                    report_peak_ram=args.report_peak_ram)
     LOG.info("worker: run_dir=%s protocol=%s workdir=%s backends=%s", args.run_dir, protocol.LOADED_FROM, workdir,
              sorted(worker.backends))
     worker.run(args.poll_s, args.idle_exit_s, args.max_measurements)

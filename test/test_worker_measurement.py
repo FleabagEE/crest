@@ -74,7 +74,7 @@ class LatencyRuleTests(unittest.TestCase):
         """No 128-mel timing: error, latency and energy left blank."""
         got = wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0, mel_bins=128)
         self.assertEqual(got["measurement_status"], "error")
-        self.assertEqual(got["measurement_failure_reason"], "missing_logmel_timing")
+        self.assertEqual(got["measurement_failure_reason"], "missing_frontend_latency")
         self.assertEqual(got["latency_ms"], "")
         self.assertEqual(got["logmel_latency_ms"], "")
         self.assertEqual(got["energy_mj"], "")
@@ -84,7 +84,29 @@ class LatencyRuleTests(unittest.TestCase):
         """No log-mel timing for a 1.5 s window."""
         got = wm.latency_and_energy_fields("RP2040", 0.1, 1.5, 1.5)
         self.assertEqual(got["measurement_status"], "error")
-        self.assertEqual(got["measurement_failure_reason"], "missing_logmel_timing")
+        self.assertEqual(got["measurement_failure_reason"], "missing_frontend_latency")
+
+    def test_energy_limit_keeps_the_violating_energy(self):
+        """Over the request's energy limit: infeasible / energy_limit, energy and latency kept."""
+        ok = wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0)
+        got = wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0, energy_limit_mj=ok["energy_mj"] - 1.0)
+        self.assertEqual((got["measurement_status"], got["measurement_failure_reason"]), ("infeasible", "energy_limit"))
+        self.assertAlmostEqual(got["energy_mj"], ok["energy_mj"])
+        self.assertEqual(got["energy_source"], "estimated")
+        self.assertEqual(wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0,
+                                                      energy_limit_mj=ok["energy_mj"] + 1.0)["measurement_status"], "valid")
+
+    def test_missing_energy_keeps_latency(self):
+        """Latency known but no power model: error / missing_energy, latency kept, energy blank."""
+        with tempfile.TemporaryDirectory() as tmp:
+            power = Path(tmp) / "power.yaml"
+            data = yaml.safe_load(we.estimator().DEFAULT_POWER.read_text())
+            del data["boards"]["esp32s3"]
+            power.write_text(yaml.safe_dump(data))
+            got = wm.latency_and_energy_fields("ESP32-S3", 0.03, 1.0, 1.0, power_path=power)
+            self.assertEqual((got["measurement_status"], got["measurement_failure_reason"]), ("error", "missing_energy"))
+            self.assertNotEqual(got["latency_ms"], "")
+            self.assertEqual(got["energy_mj"], "")
 
     def test_window_lookup(self):
         """logmel_window_s reads window_s[L] for the board and threads."""

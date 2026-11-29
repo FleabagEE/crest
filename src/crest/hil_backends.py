@@ -28,9 +28,12 @@ Log-mel time and energy are added later by
 - :class:`MockBackend` returns scripted results, for testing the worker
   without hardware.
 
-Failure reasons (guide section 5): ``ram_limit``, ``flash_limit``,
-``unsupported_operator`` are ``infeasible``; ``build_error``,
-``connection_error``, ``invoke_error``, ``board_config_error`` are ``error``.
+Failure reasons follow Ping-Hung's HIL_write.md (crest_integration 22e7eaa):
+``ram_limit``, ``flash_limit``, ``unsupported_operator`` are ``infeasible``;
+``compile_error``, ``deployment_error``, ``inference_error``,
+``device_timeout``, ``connection_error`` are ``error``. The raw bench reason
+and any finer worker cause go to the journal (``bench_reason``,
+``worker_reason``).
 """
 
 from __future__ import annotations
@@ -289,10 +292,14 @@ class McuBackend(Backend):
                     arena_kb += self.arena_step_kb
                     continue
                 break
+            # ESP32-S3 (agreed with Ping-Hung and Joseph): internal SRAM first, PSRAM fallback.
             memory_failure = result.get("reason") in ("arena_too_small", "ram_overflow")
             if memory_failure and self.platform == "ESP32-S3" and memory == "internal_sram":
                 plans.append(("psram", ESP32_INTERNAL_MAX_KB))
         details = {"attempts": attempts, "arena_estimate_bytes": info["arena_estimate_bytes"],
+                   "memory_policy": ("internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM"
+                                     if self.platform == "ESP32-S3" else
+                                     f"internal SRAM, static RAM <= {RP2040_RAM_CAP} B (CREST max_ram_bytes)"),
                    "total_macs": info["total_macs"], "port": port,
                    "build_cache": str(self.build_cache) if self.build_cache is not None else None}
         reason = result.get("reason")
@@ -308,19 +315,32 @@ class McuBackend(Backend):
             peak = static_ram - arena_bytes + used if memory == "internal_sram" else static_ram + used
             details.update(memory_location=memory, arena_kb=attempts[-1]["arena_kb"], arena_used_bytes=used,
                            static_ram_bytes=static_ram,
-                           peak_ram_scope="static RAM incl. the used tensor arena (PSRAM arena added if used)")
+                           peak_ram_scope="static RAM incl. the used tensor arena (PSRAM arena added if used)",
+                           ram_accounting=("internal arena: static DRAM already includes it; unused part subtracted"
+                                           if memory == "internal_sram" else
+                                           "PSRAM arena: heap-allocated, not in static DRAM; added once"))
             return BoardResult("ok", ram_pass=True, peak_ram_bytes=peak, flash_bytes=result.get("flash_bytes"),
                                inference_s=median_us / 1e6, samples_us=samples, details=details)
-        if reason in ("arena_too_small", "ram_overflow"):
+        details.update(bench_reason=reason, memory_location=attempts[-1]["memory"] if attempts else None)
+        if reason in ("arena_too_small", "ram_overflow", "psram_alloc_failed"):
+            # Confirmed under the board policy: every allowed arena size (and, on the
+            # ESP32-S3, the PSRAM arena too) failed to allocate or link.
             return BoardResult("infeasible", "ram_limit", ram_pass=False, flash_bytes=result.get("flash_bytes"),
                                details=details)
         if reason == "flash_overflow":
-            return BoardResult("infeasible", "flash_limit", details=details)
+            return BoardResult("infeasible", "flash_limit", flash_bytes=result.get("flash_bytes"), details=details)
         if reason == "compile_failed":
-            return BoardResult("error", "build_error", details=details)
-        if reason == "invoke_failed":
-            return BoardResult("error", "invoke_error", details=details)
-        return BoardResult("error", "connection_error", details=details | {"bench_reason": reason})
+            return BoardResult("error", "compile_error", details=details)
+        if reason == "upload_failed":
+            return BoardResult("error", "deployment_error", details=details)
+        if reason in ("invoke_failed", "warmup_invoke_failed"):
+            # The sketch reports invoke failures after AllocateTensors() succeeded, so the fit is confirmed.
+            return BoardResult("error", "inference_error", ram_pass=True, flash_bytes=result.get("flash_bytes"),
+                               details=details)
+        if reason == "timeout_no_telemetry":
+            return BoardResult("error", "device_timeout", flash_bytes=result.get("flash_bytes"), details=details)
+        # No results file or an unknown bench reason: the bench process itself did not finish.
+        return BoardResult("error", "deployment_error", details=details)
 
 
 class Pi4Backend(Backend):
@@ -388,8 +408,8 @@ class Pi4Backend(Backend):
             session = bench.check_governors(device, "performance")
             if not session.get("ok"):
                 if not session.get("error"):
-                    return BoardResult("error", "board_config_error",
-                                       details={"session": session, "retries": retries,
+                    return BoardResult("error", "deployment_error",
+                                       details={"session": session, "retries": retries, "worker_reason": "governor",
                                                 "error": "Pi governor is not performance"})
                 if self._wait(attempt, "ssh", session["error"], retries):
                     continue
@@ -408,7 +428,7 @@ class Pi4Backend(Backend):
                 if self._wait(attempt, reason, reason, retries):
                     continue
                 return BoardResult("error", "connection_error", details=details | {"bench_reason": reason})
-            return BoardResult("error", "invoke_error", details=details | {"bench_reason": reason})
+            return BoardResult("error", "inference_error", details=details | {"bench_reason": reason})
 
 
 class MockBackend(Backend):

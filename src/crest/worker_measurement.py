@@ -22,7 +22,9 @@ zero.
 The returned dict holds only the hardware-owned CSV columns this module
 decides (``measurement_status``, ``logmel_latency_ms``,
 ``inference_latency_ms``, ``latency_ms``, ``energy_mj``, ``energy_source``,
-``measurement_failure_reason``), with ``""`` for unknown values, plus a
+``measurement_failure_reason``). Reason tokens follow HIL_write.md:
+``latency_limit``, ``energy_limit``, ``missing_frontend_latency``,
+``missing_energy``., with ``""`` for unknown values, plus a
 ``details`` entry for the worker's own log (not a CSV column).
 """
 
@@ -34,9 +36,11 @@ from typing import Any, Dict, Optional
 
 from crest import worker_energy as we
 
+# Reason tokens from HIL_write.md (Ping-Hung's worker spec, crest_integration 22e7eaa).
 LATENCY_LIMIT = "latency_limit"
-MISSING_LOGMEL_TIMING = "missing_logmel_timing"
-MISSING_POWER = "missing_power_model"
+ENERGY_LIMIT = "energy_limit"
+MISSING_FRONTEND_LATENCY = "missing_frontend_latency"
+MISSING_ENERGY = "missing_energy"
 
 
 def logmel_window_s(board: str, L_s: float, mel_bins: int = 64, threads: int = 1,
@@ -73,6 +77,7 @@ def latency_and_energy_fields(
     mel_bins: int = 64,
     threads: int = 1,
     power_source: str = "datasheet",
+    energy_limit_mj: Optional[float] = None,
     **paths: Any,
 ) -> Dict[str, Any]:
     """Hardware-owned latency/energy fields for one trial's measured inference time.
@@ -114,8 +119,8 @@ def latency_and_energy_fields(
     try:
         logmel_s = logmel_window_s(board, L_s, mel_bins, threads, paths.get("preprocessing_path"))
     except (we.MissingLogmelTiming, we.UnknownBoard) as exc:
-        fields["measurement_failure_reason"] = MISSING_LOGMEL_TIMING
-        fields["details"] = {"error": str(exc)}
+        fields["measurement_failure_reason"] = MISSING_FRONTEND_LATENCY
+        fields["details"] = {"error": str(exc), "worker_reason": type(exc).__name__}
         return fields
     latency_ms = (logmel_s + t) * 1e3
     limit_ms = 1000.0 * float(S_s)
@@ -133,11 +138,16 @@ def latency_and_energy_fields(
         fields["details"]["reason"] = str(exc)
         return fields
     except (we.MissingLogmelTiming, we.UnknownBoard) as exc:
-        # Latency passed but energy cannot be obtained: the guide asks for "error".
-        fields["measurement_failure_reason"] = MISSING_LOGMEL_TIMING if isinstance(exc, we.MissingLogmelTiming) \
-            else MISSING_POWER
-        fields["details"]["error"] = str(exc)
+        # Latency is known but the energy is not: error / missing_energy, latency kept.
+        fields["measurement_failure_reason"] = MISSING_ENERGY
+        fields["details"].update(error=str(exc), worker_reason=type(exc).__name__)
         return fields
-    fields.update(measurement_status="valid", energy_mj=energy.energy_mj, energy_source=energy.energy_source)
+    fields.update(energy_mj=energy.energy_mj, energy_source=energy.energy_source)
     fields["details"].update(energy=energy.as_dict())
+    if energy_limit_mj is not None and energy.energy_mj > float(energy_limit_mj):
+        # Keep the violating energy (HIL_write.md: infeasible / energy_limit).
+        fields.update(measurement_status="infeasible", measurement_failure_reason=ENERGY_LIMIT)
+        fields["details"]["reason"] = f"energy {energy.energy_mj:.3f} mJ > {float(energy_limit_mj):g} mJ"
+        return fields
+    fields["measurement_status"] = "valid"
     return fields

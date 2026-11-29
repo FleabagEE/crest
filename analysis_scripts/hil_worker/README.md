@@ -25,10 +25,12 @@ hosts.
 
 1. Takes the last `report.csv` row with `trial_status=active` and
    `measurement_status=pending`. It waits until `trial_NNN_config.json` and
-   `trial_NNN_dummy.tflite` exist and match the row: `run_id`, `trial_num`,
-   `attempt_id`, platform, dummy SHA-256 (JSON, CSV and file), the manifest's
-   `cache_fingerprint` and mel count. Each `(run_id, trial_num, attempt_id)` is
-   measured once.
+   `trial_NNN_dummy.tflite` exist and match the row (HIL_write.md step 3):
+   `run_id`, `trial_num`, `attempt_id`, platform, `mel_bins` and
+   `architecture_id` between row and request, and the model file's SHA-256
+   against both the CSV `model_hash` and the JSON `dummy_sha256`. It also
+   checks the manifest's `cache_fingerprint` and mel count. Each
+   `(run_id, trial_num, attempt_id)` is measured once.
 2. Writes the trial's `crest_logmel_norm.h` from the manifest and the model,
    checking the model's input quantization against the request.
 3. Dispatches to the board in the request
@@ -55,15 +57,33 @@ The CSV schema, hardware columns, lock and commit rules come from the host's
 `nas/protocol.py`, loaded at runtime
 ([`crest.nas_protocol`](../../src/crest/nas_protocol.py)), so they can't drift.
 
-Failure tokens: `ram_limit`, `flash_limit`, `unsupported_operator`,
-`latency_limit` (infeasible); `connection_error`, `build_error`,
-`invoke_error`, `board_config_error`, `request_mismatch`,
-`missing_logmel_timing`, `worker_error` (error).
+Failure reasons follow Ping-Hung's worker spec (HIL_write.md, crest_integration
+`22e7eaa`). The finer worker cause is kept in the journal as `bench_reason`
+(the latency bench's own reason) or `worker_reason`.
 
-`peak_ram_bytes`: the MCUs report static RAM including the *used* tensor arena
-(the unused part of the oversized arena is subtracted; a PSRAM arena is added).
-The Pi reports the LiteRT runner's peak RSS increase. `flash_bytes`: the MCUs
-report the firmware image, the Pi the `.tflite` size.
+| Status / reason | When |
+|---|---|
+| infeasible / `ram_limit` | every allowed arena failed (RP2040 up to the 225,000 B static-RAM cap; ESP32-S3 internal SRAM up to 232 KiB, then PSRAM): `arena_too_small`, `ram_overflow`, `psram_alloc_failed`. RAM_pass=0 |
+| infeasible / `flash_limit` | `flash_overflow` at link time |
+| infeasible / `unsupported_operator` | the model uses an op the board's sketch does not register (checked before building) |
+| infeasible / `latency_limit` | whole-window log-mel + inference > 1000 x S, or no time left to sleep when S > L; latency fields kept |
+| infeasible / `energy_limit` | energy over the request's `energy_limit_mj`; energy kept |
+| error / `compile_error` | `compile_failed` |
+| error / `deployment_error` | `upload_failed`; the bench produced no result; worker-side problems before measuring (`worker_reason`: `request_mismatch` (model input quantization differs from the request), `governor` (Pi not on `performance`), `no_backend`, `worker_exception`) |
+| error / `inference_error` | `invoke_failed` / `warmup_invoke_failed` (RAM_pass=1: the arena had allocated); Pi runner failure |
+| error / `device_timeout` | `timeout_no_telemetry` (the bench's bounded serial timeout) |
+| error / `connection_error` | no serial port for the board; Pi SSH / transfer failure after all retries |
+| error / `missing_frontend_latency` | no log-mel timing for the board, threads, mel count or window (latency blank) |
+| error / `missing_energy` | latency known, no power model (latency kept, energy blank) |
+| error / `invalid_measurement` | inference time nonfinite or negative, or per-run samples inconsistent with it |
+
+`peak_ram_bytes` is **blank by default** (`--report-peak-ram` fills it) until its
+scope is agreed with the host. Its value is always in the journal
+(`peak_ram_bytes_measured`). MCUs: static RAM including the *used* tensor arena
+(the unused part of the oversized arena is subtracted; a PSRAM arena is heap
+memory, not in static DRAM, so it is added once). Pi: the LiteRT runner's
+peak RSS increase. `flash_bytes`: the MCUs report the firmware image, the Pi the
+`.tflite` size.
 
 ## Live test with the sample package (2026-11-27)
 
@@ -162,3 +182,58 @@ Up to `--pi-attempts` (default 4) attempts, waiting `--pi-backoff-s` (default
 logged as a warning and listed in the trial's journal entry
 (`details.board.retries`). A governor other than `performance` and a failed
 invocation are not retried.
+
+## Fixed runtime overhead per board (for the host's RAM estimate)
+
+The host estimates RAM as live activations + weights (if `weights_in_ram`) +
+`fixed_runtime_overhead_bytes` (currently 0 for every board). Below is what a
+deployed 1 s window pipeline adds besides the model, measured where possible
+(2026-11-29).
+
+**Front end, measured.** Symbol sizes from the golden-test firmware
+(`nm -S`; the same on both MCUs). The constant tables are in flash
+(`.flash.rodata` on the ESP32-S3, `.rodata` on the RP2040) and take no RAM.
+
+| RAM component | 64 mel | 128 mel | Source |
+|---|---|---|---|
+| kissfft q31 state (reserved; kissfft needs 5,396) | 8,192 | 8,192 | `g_fft_state` |
+| windowed frame, FFT in, FFT out, power, edge-frame buffer, cfg | 8,564 | 8,564 | `g_windowed` 1,600 + `g_fft_in` 2,048 + `g_fft_out` 2,056 + `g_power` 2,056 + `frame_at::edge` 800 + 4 |
+| one frame's log-mel (int32 Q16) | 256 | 512 | caller buffer |
+| **front-end working RAM** | **17,012** | **17,268** | |
+| stack, deepest chain `frame -> kiss_fftr -> kiss_fft_stride -> kf_work x4` | RP2040 1,480 / ESP32-S3 800 | same | `-fstack-usage` with each board's compiler; budget 2,048 / 1,024 |
+| flash: filter + Hann + log2 tables + normalization tables | 4,232 | 5,652 | not RAM |
+
+**Audio and feature buffers depend on the pipeline design** (not built yet; the
+only capture code is the power firmware's 512-sample mic buffer):
+
+| Component | Streaming (frames computed per hop; the energy model) | Batch (log-mel after the window; the latency rule's timing) |
+|---|---|---|
+| PCM | 400-sample history 800 + mic read buffer 1,024 = 1,824 | two 1 s windows (capture the next while processing) 64,000 + 1,024 = 65,024 |
+| int8 feature window (101 x mel bins) | kept outside the arena, which TFLM reuses: 6,464 / 12,928 | written straight into the input tensor before invoke: 0 |
+
+**Totals (bytes)**, front end + audio + features + stack budget, and with the
+measured runtime base (static RAM of the latency sketch without the arena:
+RP2040 50,512, ESP32-S3 46,028; ESP32-S3 with the 14-op resolver):
+
+| Board | Design | Front end + audio, 64 mel | 128 mel | + runtime base, 64 mel | 128 mel |
+|---|---|---|---|---|---|
+| RP2040 | streaming | 27,348 | 34,068 | **77,860** | **84,580** |
+| RP2040 | batch | 84,084 | 84,340 | 134,596 | 134,852 |
+| ESP32-S3 | streaming | 26,324 | 33,044 | **72,352** | **79,072** |
+| ESP32-S3 | batch | 83,060 | 83,316 | 129,088 | 129,344 |
+| Pi4 | - | front-end process RSS not measured yet (Pi offline) | | LiteRT runner RSS growth ~10.96 MB (sample dummy, includes the interpreter and XNNPACK) | |
+
+Notes:
+- **Which column the host uses** depends on what the overhead should cover. If
+  `estimated_ram_bytes` is meant to predict the board's whole RAM, use the
+  "+ runtime base" columns. The MCU weights stay in flash.
+- The FFT state could shrink by 2,796 B (8,192 reserved vs 5,396 needed).
+- The host's activation peak is not the TFLM arena: the RP2040 arena adds
+  scratch, per-channel quantization data and ~2 KiB. The ESP-NN arena was
+  1.0-2.7x the RP2040 estimate on the model grid.
+- The RAM_pass the worker reports today covers the model + runtime only (the
+  latency sketch has no audio/front-end buffers). A model that just fits could
+  fail once these buffers are added.
+- The host's `ram_platform_kib` (RP2040 256 KiB, ESP32-S3 512 KiB) is a
+  normalization reference. The worker's actual limits are RP2040 225,000 B
+  static RAM (CREST cap) and ESP32-S3 232 KiB internal arena plus PSRAM.

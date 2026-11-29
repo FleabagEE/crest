@@ -210,6 +210,31 @@ class WorkerMockTests(unittest.TestCase):
         self.assertEqual(len(self.mock.calls), 1)
         self.assertIsNone(self.worker.poll_once())  # measured once only
 
+    def test_identity_includes_mel_bins_architecture_and_json_hash(self):
+        """mel_bins and architecture_id must match; the file hash must equal the JSON dummy_sha256 too."""
+        self.script["default"] = {"inference_ms": 30.0}
+        row, request = self.host.publish(1, "ESP32-S3", sample_trial=2, write_files=False)
+        for field, value in (("mel_bins", 128), ("architecture_id", "other-architecture"), ("dummy_sha256", "0" * 64)):
+            self.host.write_files(1, dict(request, **{field: value}), sample_trial=2)
+            self.assertIsNone(self.worker.poll_once(), field)
+        self.assertEqual(self.mock.calls, [])
+        self.host.write_files(1, request, sample_trial=2)
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+
+    def test_peak_ram_is_blank_by_default_and_journaled(self):
+        """peak_ram_bytes stays blank unless enabled; the measured value is always in the journal."""
+        self.script["default"] = {"inference_ms": 30.0, "peak_ram_bytes": 123456}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        self.assertEqual(self.row(1)["peak_ram_bytes"], "")
+        done = [json.loads(l) for l in self.worker.journal.read_text().splitlines() if '"measure_done"' in l][-1]
+        self.assertEqual(done["details"]["peak_ram_bytes_measured"], 123456)
+        self.host.finalize(1)
+        self.worker.report_peak_ram = True
+        self.host.publish(2, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        self.assertEqual(self.row(2)["peak_ram_bytes"], "123456")
+
     def test_norm_header_from_the_trial_model(self):
         """The trial's crest_logmel_norm.h uses the model's input quantization, checked against the JSON."""
         self.script["default"] = {"inference_ms": 30.0}
@@ -228,7 +253,9 @@ class WorkerMockTests(unittest.TestCase):
         self.host.write_files(1, request, sample_trial=2)
         self.worker.poll_once()
         r = self.row(1)
-        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("error", "request_mismatch"))
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("error", "deployment_error"))
+        done = [json.loads(l) for l in self.worker.journal.read_text().splitlines() if '"measure_done"' in l][-1]
+        self.assertEqual(done["details"]["board"]["worker_reason"], "request_mismatch")
         self.assertEqual(self.mock.calls, [])
 
     def test_cli_mock_mode(self):
@@ -277,6 +304,60 @@ class BuildCacheStagingTests(unittest.TestCase):
             backend = hb.McuBackend("ESP32-S3", build_cache=None)
             cand = backend._stage(hb.Trial("ESP32-S3", 1, "a", SAMPLE / "trial_002_dummy.tflite", {}, Path(tmp)), stage)
             self.assertEqual(cand, Path(tmp) / "xiao_esp32s3_candidate")
+
+
+class ReadingTests(unittest.TestCase):
+    """invalid_measurement for untrustworthy readings."""
+
+    def test_invalid_readings(self):
+        self.assertEqual(hw.invalid_reading(0.03, [30000.0] * 10), "")
+        self.assertEqual(hw.invalid_reading(0.03, []), "")  # the Pi bench reports no per-run samples
+        for t, samples in ((float("nan"), []), (-0.001, []), (None, []), (0.03, [30000.0, float("inf")]),
+                           (0.03, [10000.0] * 10)):
+            self.assertNotEqual(hw.invalid_reading(t, samples), "", (t, samples))
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (sample models)")
+class McuClassificationTests(unittest.TestCase):
+    """Bench outcomes -> HIL_write.md reasons; ESP32-S3 internal SRAM first, then PSRAM."""
+
+    def run_with(self, platform, results):
+        """``results``: a list consumed in order, or a function of the memory being tried."""
+        class Scripted(hb.McuBackend):
+            def _attempt(self, candidate, info, arena_kb, memory, runs, warmup, port, out_dir):
+                self.seen.append((arena_kb, memory))
+                return dict(results(memory) if callable(results) else results.pop(0))
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Scripted(platform, port="/dev/null", build_cache=Path(tmp) / "cache")
+            backend.seen = []
+            trial = hb.Trial(platform, 1, "a", SAMPLE / "trial_002_dummy.tflite", {}, Path(tmp))
+            return backend.measure(trial, 10, 3), backend.seen
+
+    def test_reason_mapping(self):
+        cases = {"compile_failed": ("error", "compile_error"), "upload_failed": ("error", "deployment_error"),
+                 "invoke_failed": ("error", "inference_error"), "timeout_no_telemetry": ("error", "device_timeout"),
+                 "flash_overflow": ("infeasible", "flash_limit"), "ram_overflow": ("infeasible", "ram_limit")}
+        for bench_reason, want in cases.items():
+            result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": bench_reason}] * 40)
+            self.assertEqual((result.status, result.reason), want, bench_reason)
+            self.assertEqual(result.details["bench_reason"], bench_reason)
+        result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": "invoke_failed"}])
+        self.assertTrue(result.ram_pass)
+
+    def test_esp32_psram_fallback_counts_the_arena_once(self):
+        too_small = {"status": "infeasible", "reason": "arena_too_small"}
+        ok = {"status": "ok", "median_invoke_us": 80000.0, "invoke_us": [80000] * 10, "arena_used_bytes": 300000,
+              "ram_bytes": 60000, "flash_bytes": 1000000}
+        result, seen = self.run_with("ESP32-S3", lambda memory: too_small if memory == "internal_sram" else ok)
+        self.assertEqual(seen[-1], (hb.ESP32_INTERNAL_MAX_KB, "psram"))
+        self.assertEqual(seen[-2][0], hb.ESP32_INTERNAL_MAX_KB)  # internal walked up to its limit first
+        self.assertTrue(all(m == "internal_sram" for _, m in seen[:-1]))
+        self.assertEqual((result.status, result.ram_pass), ("ok", True))
+        self.assertEqual(result.details["memory_location"], "psram")
+        self.assertEqual(result.peak_ram_bytes, 60000 + 300000)  # static DRAM (no arena) + PSRAM arena used, once
+        result, seen = self.run_with("ESP32-S3", lambda memory: too_small if memory == "internal_sram"
+                                     else {"status": "infeasible", "reason": "psram_alloc_failed"})
+        self.assertEqual((result.status, result.reason, result.ram_pass), ("infeasible", "ram_limit", False))
 
 
 class FakePiBench:
@@ -352,13 +433,14 @@ class PiRetryTests(unittest.TestCase):
     def test_wrong_governor_is_not_retried(self):
         bench = FakePiBench([{"ok": False, "governors": ["ondemand"] * 4}], [])
         result = RetryingPi(bench).measure(self.trial, 10, 3)
-        self.assertEqual((result.status, result.reason), ("error", "board_config_error"))
+        self.assertEqual((result.status, result.reason), ("error", "deployment_error"))
+        self.assertEqual(result.details["worker_reason"], "governor")
         self.assertEqual(bench.session_calls, 1)
 
     def test_invoke_failure_is_not_retried(self):
         bench = FakePiBench([SESSION_OK], [{"status": "infeasible", "reason": "invoke_failed"}])
         result = RetryingPi(bench).measure(self.trial, 10, 3)
-        self.assertEqual((result.status, result.reason), ("error", "invoke_error"))
+        self.assertEqual((result.status, result.reason), ("error", "inference_error"))
         self.assertEqual(bench.bench_calls, 1)
 
     def test_single_attempt_means_no_retry(self):

@@ -1,0 +1,3 @@
+RP2040: {inference_ms: 557.6, peak_ram_bytes: 182140}
+ESP32-S3: {inference_ms: 78.0, peak_ram_bytes: 177464}
+Pi4: {inference_ms: 0.93, peak_ram_bytes: 10964992}
