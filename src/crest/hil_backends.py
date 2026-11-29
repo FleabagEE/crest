@@ -86,7 +86,10 @@ ESP32_PSRAM_MAX_KB = 4096
 PESSIMISTIC_MAC_PER_S = 1.0e6
 LOG = logging.getLogger("crest.hil_backends")
 DEFAULT_BUILD_CACHE = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results" / "build_cache"
-CANDIDATE_NAME = "crest_candidate"  # constant, so the .ino name and the build path stay the same
+CANDIDATE_NAME = "crest_candidate"
+# Bench log text that means the board vanished from USB mid-run (pyserial).
+SERIAL_DISCONNECT_MARKERS = ("device disconnected", "device reports readiness to read but returned no data",
+                             "[Errno 5] Input/output error", "could not open port")  # constant, so the .ino name and the build path stay the same
 
 
 @dataclass
@@ -198,8 +201,11 @@ class McuBackend(Backend):
             subprocess.run(cmd, cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT, check=False)
         wall_s = time.monotonic() - started
         if not output.exists():
-            return {"status": "infeasible", "reason": "no_results_file", "path": str(output), "log": str(log),
-                    "wall_s": wall_s}
+            text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+            # The bench died without a results file. A serial disconnect is a transport failure.
+            disconnected = any(marker in text for marker in SERIAL_DISCONNECT_MARKERS)
+            return {"status": "infeasible", "reason": "serial_disconnected" if disconnected else "no_results_file",
+                    "path": str(output), "log": str(log), "wall_s": wall_s}
         parsed = bench.parse_results_file(output)
         upload = re.findall(r"upload_s=([0-9.]+)", output.read_text(encoding="utf-8"))
         parsed.update(log=str(log), wall_s=wall_s, upload_s=float(upload[-1]) if upload else None)
@@ -371,6 +377,8 @@ class McuBackend(Backend):
             # The sketch reports invoke failures after AllocateTensors() succeeded, so the fit is confirmed.
             return BoardResult("error", "inference_error", ram_pass=True, flash_bytes=result.get("flash_bytes"),
                                details=details)
+        if reason == "serial_disconnected":
+            return BoardResult("error", "connection_error", flash_bytes=result.get("flash_bytes"), details=details)
         if reason == "timeout_no_telemetry":
             return BoardResult("error", "device_timeout", flash_bytes=result.get("flash_bytes"), details=details)
         # No results file or an unknown bench reason: the bench process itself did not finish.

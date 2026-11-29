@@ -366,7 +366,8 @@ class McuClassificationTests(unittest.TestCase):
     def test_reason_mapping(self):
         cases = {"compile_failed": ("error", "compile_error"), "upload_failed": ("error", "deployment_error"),
                  "invoke_failed": ("error", "inference_error"), "timeout_no_telemetry": ("error", "device_timeout"),
-                 "flash_overflow": ("infeasible", "flash_limit"), "ram_overflow": ("infeasible", "ram_limit")}
+                 "flash_overflow": ("infeasible", "flash_limit"), "ram_overflow": ("infeasible", "ram_limit"),
+                 "serial_disconnected": ("error", "connection_error"), "no_results_file": ("error", "deployment_error")}
         for bench_reason, want in cases.items():
             result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": bench_reason}] * 40)
             self.assertEqual((result.status, result.reason), want, bench_reason)

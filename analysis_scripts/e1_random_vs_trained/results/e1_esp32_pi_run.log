@@ -1,0 +1,34 @@
+2026-11-29 10:56:01.681982: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-11-29 10:56:01.743105: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+2026-11-29 10:56:03.281339: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+xxd not found on PATH or doesn't support names; convert_to_cpp_model will use Python fallback.
+/root/miniforge3/envs/crest/lib/python3.11/site-packages/tensorflow/lite/python/interpreter.py:457: UserWarning:     Warning: tf.lite.Interpreter is deprecated and is scheduled for deletion in
+    TF 2.20. Please use the LiteRT interpreter from the ai_edge_litert package.
+    See the [migration guide](https://ai.google.dev/edge/litert/migration)
+    for details.
+    
+  warnings.warn(_INTERPRETER_DELETION_WARNING)
+{"trial": 1, "board": "ESP32-S3", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 128.923, "arena_used_bytes": 135036, "static_ram_bytes": 283228, "peak_ram_bytes": 180696, "memory_location": "internal_sram", "wall_s": 25.1}
+{"trial": 1, "board": "ESP32-S3", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 128.92600000000002, "arena_used_bytes": 135052, "static_ram_bytes": 283228, "peak_ram_bytes": 180712, "memory_location": "internal_sram", "wall_s": 22.0}
+{"trial": 2, "board": "ESP32-S3", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 151.463, "arena_used_bytes": 134764, "static_ram_bytes": 283228, "peak_ram_bytes": 180424, "memory_location": "internal_sram", "wall_s": 22.8}
+{"trial": 2, "board": "ESP32-S3", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 151.5085, "arena_used_bytes": 134780, "static_ram_bytes": 283228, "peak_ram_bytes": 180440, "memory_location": "internal_sram", "wall_s": 22.6}
+{"trial": 4, "board": "ESP32-S3", "variant": "dummy", "status": "error", "reason": "deployment_error", "inference_ms": null, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": null, "memory_location": "internal_sram", "wall_s": 382.4}
+{"trial": 4, "board": "ESP32-S3", "variant": "trained", "status": "error", "reason": "connection_error", "inference_ms": null, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": null, "memory_location": null, "wall_s": 0.0}
+{"trial": 1, "board": "Pi4", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 2.0195, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 10960896, "memory_location": null, "wall_s": 2.4}
+{"trial": 1, "board": "Pi4", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 2.0215, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 10956800, "memory_location": null, "wall_s": 1.7}
+{"trial": 2, "board": "Pi4", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 1.942, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 11051008, "memory_location": null, "wall_s": 2.2}
+{"trial": 2, "board": "Pi4", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 1.9255, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 11051008, "memory_location": null, "wall_s": 2.1}
+{"trial": 4, "board": "Pi4", "variant": "dummy", "status": "ok", "reason": "", "inference_ms": 6.7175, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 12128256, "memory_location": null, "wall_s": 2.0}
+{"trial": 4, "board": "Pi4", "variant": "trained", "status": "ok", "reason": "", "inference_ms": 6.741, "arena_used_bytes": null, "static_ram_bytes": null, "peak_ram_bytes": 12128256, "memory_location": null, "wall_s": 1.7}
+| Trial | Board | Ops | Inference dummy ms | trained ms | diff % | RAM metric | dummy | trained | diff % |
+|---|---|---|---|---|---|---|---|---|---|
+| 001 | ESP32-S3 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 128.923 | 128.926 | +0.00 | arena used B | 135,036 | 135,052 | +0.01 |
+| | | | | | | static RAM B (internal_sram/internal_sram) | 283,228 | 283,228 | +0.00 |
+| 001 | Pi4 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 2.019 | 2.022 | +0.10 | peak RSS growth B | 10,960,896 | 10,956,800 | -0.04 |
+| 002 | ESP32-S3 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 151.463 | 151.508 | +0.03 | arena used B | 134,764 | 134,780 | +0.01 |
+| | | | | | | static RAM B (internal_sram/internal_sram) | 283,228 | 283,228 | +0.00 |
+| 002 | Pi4 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 1.942 | 1.925 | -0.85 | peak RSS growth B | 11,051,008 | 11,051,008 | +0.00 |
+| 004 | ESP32-S3 (error/error: deployment_error/connection_error) | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | - | - | - | arena used B | - | - | - |
+| | | | | | | static RAM B (internal_sram/None) | - | - | - |
+| 004 | Pi4 | ADD, CONV_2D, DEPTHWISE_CONV_2D, FULLY_CONNECTED, MAX_POOL_2D, MEAN, SOFTMAX | 6.718 | 6.741 | +0.35 | peak RSS growth B | 12,128,256 | 12,128,256 | +0.00 |
