@@ -1,0 +1,33 @@
+== host-q31 (frontend nas_v1)
+  silence            frames=101 max_abs_err=0.00000 mean_abs_err=0.000005 int8_diff=0.000% int8_max_diff=0
+  sine_1k_-6dB       frames=101 max_abs_err=0.00491 mean_abs_err=0.000296 int8_diff=0.000% int8_max_diff=0
+  chirp_-12dB        frames=101 max_abs_err=0.00652 mean_abs_err=0.000050 int8_diff=0.031% int8_max_diff=1
+  noise_-20dB        frames=101 max_abs_err=0.00133 mean_abs_err=0.000017 int8_diff=0.023% int8_max_diff=1
+  quiet_-50dB        frames=101 max_abs_err=0.00016 mean_abs_err=0.000020 int8_diff=0.015% int8_max_diff=1
+  wav_147491-9-0-0(StreetMusic) frames=101 max_abs_err=0.00111 mean_abs_err=0.000036 int8_diff=0.039% int8_max_diff=1
+  wav_2937-1-0-0(CarHorn) frames=101 max_abs_err=0.00379 mean_abs_err=0.000029 int8_diff=0.031% int8_max_diff=1
+  wav_7062-6-0-0(GunShot) frames=101 max_abs_err=0.00066 mean_abs_err=0.000020 int8_diff=0.031% int8_max_diff=1
+  wav_7913-3-0-0(DogBark) frames=101 max_abs_err=0.00187 mean_abs_err=0.000054 int8_diff=0.070% int8_max_diff=1
+  wav_99192-4-0-55(Drilling) frames=101 max_abs_err=0.00104 mean_abs_err=0.000019 int8_diff=0.031% int8_max_diff=1
+  OVERALL            frames=[101] max_abs_err=0.00652 mean_abs_err=0.000055 int8_diff=0.027% int8_max_diff=1 (n=129280)
+== board (frontend nas_v1)
+  silence            frames=101 max_abs_err=0.00000 mean_abs_err=0.000005 int8_diff=0.000% int8_max_diff=0
+  sine_1k_-6dB       frames=101 max_abs_err=0.00491 mean_abs_err=0.000296 int8_diff=0.000% int8_max_diff=0
+  chirp_-12dB        frames=101 max_abs_err=0.00652 mean_abs_err=0.000050 int8_diff=0.031% int8_max_diff=1
+  noise_-20dB        frames=101 max_abs_err=0.00133 mean_abs_err=0.000017 int8_diff=0.023% int8_max_diff=1
+  quiet_-50dB        frames=101 max_abs_err=0.00016 mean_abs_err=0.000020 int8_diff=0.015% int8_max_diff=1
+  wav_147491-9-0-0(StreetMusic) frames=101 max_abs_err=0.00111 mean_abs_err=0.000036 int8_diff=0.039% int8_max_diff=1
+  wav_2937-1-0-0(CarHorn) frames=101 max_abs_err=0.00379 mean_abs_err=0.000029 int8_diff=0.031% int8_max_diff=1
+  wav_7062-6-0-0(GunShot) frames=101 max_abs_err=0.00066 mean_abs_err=0.000020 int8_diff=0.031% int8_max_diff=1
+  wav_7913-3-0-0(DogBark) frames=101 max_abs_err=0.00187 mean_abs_err=0.000054 int8_diff=0.070% int8_max_diff=1
+  wav_99192-4-0-55(Drilling) frames=101 max_abs_err=0.00104 mean_abs_err=0.000019 int8_diff=0.031% int8_max_diff=1
+  OVERALL            frames=[101] max_abs_err=0.00652 mean_abs_err=0.000055 int8_diff=0.027% int8_max_diff=1 (n=129280)
+  missing_clips: []
+  bit_exact_vs_host-q31: True
+compile success=True flash_bytes=1180480 ram_bytes=152572
+INFO fft_bits=32 fft_state_bytes=5396 clips=10 legacy=0 frames_1s=101 cpu_mhz=240
+TIMING frame_us n=101 min=646 median=651 max=759
+TIMING batch_1s_us runs=5 min=69144 median=69147 max=69211
+TIMING batch_2s_us runs=5 min=137543 median=137546 max=137570
+DONE
+dump: /root/m202a/crest/analysis_scripts/rp2040_logmel/results/xiao_esp32s3_board_dump_nas_v1_128mel_q31_20261129_150645.txt (2025 lines)

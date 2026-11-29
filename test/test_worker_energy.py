@@ -85,9 +85,9 @@ class MissingDataTests(unittest.TestCase):
     """Missing data raises; it is never reported as zero energy."""
 
     def test_unmeasured_mel_count(self):
-        """128 mels have no measured log-mel timing."""
+        """96 mels have no measured log-mel timing (64 and 128 do)."""
         with self.assertRaises(we.MissingLogmelTiming):
-            we.energy_per_window_mj("ESP32-S3", 0.05, 1.0, 1.0, mel_bins=128)
+            we.energy_per_window_mj("ESP32-S3", 0.05, 1.0, 1.0, mel_bins=96)
 
     def test_unmeasured_thread_count(self):
         """The RP2040 has no 4-thread log-mel timing."""

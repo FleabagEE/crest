@@ -101,3 +101,23 @@ python analysis_scripts/rp2040_logmel/golden_logmel.py --frontend legacy [--wav 
 
 `test/test_rp2040_logmel.py` runs the nas_v1 reference test only when
 `CREST_NAS_REPO` points at a crest_integration checkout.
+
+NAS v1 at **128 mel bins** (2026-11-29, `CREST_LOGMEL_MELS=128`,
+`crest_logmel_tables_128.h`; Ping-Hung's 128-mel cache manifest
+`v1_1s_128_73277a68...` and the `mel_128` sample's `trial_001_dummy.tflite`
+input quantization, scale 0.028215, zero point -36):
+
+| | Host q31 | ESP32-S3 (240 MHz) | Pi 4, 1 thread | RP2040 |
+|---|---|---|---|---|
+| frames per clip | 101 | 101 | 101 | - |
+| board vs host q31 | - | bit-exact | int8 identical | not measured (board faulty) |
+| max / mean abs log-mel err vs Python | 0.0065 / 0.000055 | same | - | - |
+| int8 differ from Python | 0.027% (35 of 129,280, all +-1) | same | - | - |
+| one frame | - | 0.651 ms (64 mel: 0.624) | - | - |
+| 1 s window | - | 69.15 ms (64 mel: 64.69) | 15.36 ms (64 mel: 10.06) | - |
+| 2 s window | - | 137.55 ms (64 mel: 128.68) | 23.48 ms | - |
+| golden sketch flash / RAM | - | 1,180,480 / 152,572 B | - | - |
+
+Dumps: `results/host_nas_v1_128mel_mel128trial001_q31_20261129_150529.json`,
+`results/xiao_esp32s3_board_dump_nas_v1_128mel_q31_20261129_150645.txt`
+(+ `.json`); log in `results/logs/`.

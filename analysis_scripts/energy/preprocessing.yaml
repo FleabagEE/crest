@@ -53,6 +53,12 @@ boards:
           Old front end (CREST_LOGMEL_LEGACY=1), 2026-10-28: frame median over 98
           frames; window medians of 5 runs (98 / 198 frames + int8 quantization).
           Re-measured 2026-11-02: 4.62 ms / 457.4 ms / 924.1 ms.
+    threads_1_mel128:
+      # Not measured: the Nano RP2040 Connect has a USB hardware fault (2026-11-29, spare
+      # pending). Pending, so a 128-mel RP2040 request raises MissingLogmelTiming
+      # (missing_frontend_latency) instead of reusing the 64-mel timing.
+      pending: true
+      mel_bins: 128
   rpi4:
     # NAS v1 front end (embedded-systme-project crest_integration nas/data.py):
     # nas.data.extract (librosa 0.11.0, center=True, constant padding) + the
@@ -137,3 +143,16 @@ boards:
         source: >-
           Old front end (CREST_LOGMEL_LEGACY=1), 2026-11-02: frame median over 98
           frames; window medians of 5 runs.
+    threads_1_mel128:
+      mel_bins: 128
+      frame_s: 0.000651
+      window_s:
+        1: 0.069147
+        2: 0.137546
+      source: >-
+        XIAO ESP32-S3 Sense, sketches/logmel_golden with CREST_LOGMEL_MELS=128 (NAS v1 integer
+        q31 front end, vendored kissfft), bit-exact with the host build on 10 clips; Ping-Hung's
+        128-mel cache manifest (v1_1s_128_73277a68...) and the mel_128 sample's trial_001 input
+        quantization (scale 0.028215, zero point -36). PCM in RAM, 240 MHz, Wi-Fi/BT off,
+        2026-11-29: frame median over 101 frames; window medians of 5 runs.
+        results/xiao_esp32s3_board_dump_nas_v1_128mel_q31_20261129_150645.txt
