@@ -110,12 +110,12 @@ input quantization, scale 0.028215, zero point -36):
 | | Host q31 | ESP32-S3 (240 MHz) | Pi 4, 1 thread | RP2040 |
 |---|---|---|---|---|
 | frames per clip | 101 | 101 | 101 | - |
-| board vs host q31 | - | bit-exact | int8 identical | not measured (board faulty) |
+| board vs host q31 | - | bit-exact | Pi int8 identical to host (real 128-mel stats, 2026-11-29) | not measured (board faulty) |
 | max / mean abs log-mel err vs Python | 0.0065 / 0.000055 | same | - | - |
 | int8 differ from Python | 0.027% (35 of 129,280, all +-1) | same | - | - |
 | one frame | - | 0.651 ms (64 mel: 0.624) | - | - |
-| 1 s window | - | 69.15 ms (64 mel: 64.69) | 15.36 ms (64 mel: 10.06) | - |
-| 2 s window | - | 137.55 ms (64 mel: 128.68) | 23.48 ms | - |
+| 1 s window | - | 69.15 ms (64 mel: 64.69) | 15.23 ms (64 mel: 10.06) | - |
+| 2 s window | - | 137.55 ms (64 mel: 128.68) | 23.45 ms (64 mel: 15.47) | - |
 | golden sketch flash / RAM | - | 1,180,480 / 152,572 B | - | - |
 
 Dumps: `results/host_nas_v1_128mel_mel128trial001_q31_20261129_150529.json`,

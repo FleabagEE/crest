@@ -86,9 +86,11 @@ class SketchTests(unittest.TestCase):
         self.assertNotIn("Chirale_TensorFlowLite.h", esp_block)
         self.assertIn("#include <Chirale_TensorFlowLite.h>", text.split("#if defined(ARDUINO_ARCH_ESP32)", 1)[1].split("#endif", 1)[0])
         ops = set(re.findall(r"resolver\.Add(\w+)\(\)", text))
-        self.assertEqual(ops, {"Conv2D", "DepthwiseConv2D", "FullyConnected", "Mean", "Pack", "Reshape", "Shape",
-                               "StridedSlice"})
-        self.assertIn("MicroMutableOpResolver<8>", text)
+        # The CREST DS-CNN ops, the model grid's (ADD, REDUCE_MAX, SOFTMAX) and the NAS host's allowed set
+        # (MAX_POOL_2D, RELU, QUANTIZE); crest.hil_backends.ESP32_OPS must match (test_hil_worker checks it).
+        self.assertEqual(ops, {"Add", "Conv2D", "DepthwiseConv2D", "FullyConnected", "MaxPool2D", "Mean", "Pack",
+                               "Quantize", "ReduceMax", "Relu", "Reshape", "Shape", "Softmax", "StridedSlice"})
+        self.assertIn("MicroMutableOpResolver<14>", text)
         for needle in ("WiFi.mode(WIFI_OFF);", "btStop();", "setCpuFrequencyMhz(CREST_ESP32_CPU_MHZ);",
                        "heap_caps_aligned_alloc", "esp_ptr_external_ram(tensor_arena)"):
             self.assertIn(needle, text)

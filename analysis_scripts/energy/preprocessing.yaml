@@ -96,20 +96,28 @@ boards:
           of 500); windows = medians of 50.
     threads_1_mel128:
       mel_bins: 128
-      frame_s: 0.00015210
+      frame_s: 0.00015080
       window_s:
-        1: 0.0153622
-        2: 0.0234776
+        1: 0.0152310
+        2: 0.0234489
       source: >-
-        NAS v1 front end at 128 mels (nas.data.extract(wave, 128) + per-mel
-        normalization + int8 quantization), same setup as the 64-mel entry
-        (~/crest-nas, librosa 0.11.0, 1 BLAS thread). 2026-11-27, performance governor
-        at 1.8 GHz, throttled 0x0 before and after, 50.6 -> 52.5 C. Window medians of 50
-        runs (1 s p95 15.459 ms); frame_s = 1 s window / 101 frames. A single-frame
-        librosa call takes 6.625 ms (not used, per-call overhead). Timing does not
-        depend on the normalization values; this run used stand-in stats (from the 5
-        golden clips), and the Pi's int8 output matched the host's exactly.
-        results/pi_logmel_nas_timing_128mel_20261127_150818.json
+        NAS v1 front end at 128 mels (nas.data.extract(wave, 128) + per-mel normalization +
+        int8 quantization) with Ping-Hung's 128-mel cache manifest (v1_1s_128_73277a68...,
+        inputs/manifest_128.json) and the mel_128 sample's input quantization (scale 0.028215,
+        zero point -36). ~/crest-nas venv (system numpy 2.2.4, librosa 0.11.0), 1 BLAS thread,
+        2026-11-29, performance governor at 1.8 GHz, throttled 0x0 before and after,
+        43.8 -> 47.2 C. Window medians of 50 runs (1 s p95 15.297 ms); frame_s = 1 s window /
+        101 frames. A single-frame librosa call takes 6.617 ms (not used, per-call overhead).
+        The Pi's int8 output matched the host's exactly.
+        results/pi_logmel_nas_timing_128mel_20261129_151810.json
+      superseded:
+        # First 128-mel run, before the real manifest existed: stand-in statistics from the 5
+        # golden clips and the 64-mel sample's quantization (0.025071 / -22). Timing does not
+        # depend on those values; the real-stats run is 0.85 % faster (run-to-run spread).
+        window_s:
+          1: 0.0153622
+          2: 0.0234776
+        source: 2026-11-27 15:08, results/pi_logmel_nas_timing_128mel_20261127_150818.json
     threads_4:
       # Not re-measured for the NAS v1 front end (only 1 thread was measured), so
       # this entry is pending: the estimator skips it and the worker raises

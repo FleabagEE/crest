@@ -68,7 +68,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     model = args.model or find_model(args.run_dir)
     results = warm(model, args.boards, args.runs, args.warmup, args.build_cache)
     for record in results:
-        print(json.dumps(record), flush=True)
+        sys.stdout.write(json.dumps(record) + "\n")
+    sys.stdout.flush()
     return 0 if all(r["compiled"] for r in results) else 1
 
 
