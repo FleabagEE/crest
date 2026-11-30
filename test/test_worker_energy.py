@@ -16,6 +16,18 @@ SUMMARIES = [ee.DEFAULT_RP2040_CSV, ee.DEFAULT_ESP32S3_CSV, ee.DEFAULT_RPI4_CSV]
 SC_MODELS = [f"DSCNN_64_SC_{w}_{d}_int8" for w in ("1", "5", "25") for d in ("1s", "2s")]
 
 
+def empty_measured(src, dst):
+    """Copy of board_power_measured.yaml with no samples and no P_* blocks (the 'nothing measured yet' case)."""
+    data = yaml.safe_load(Path(src).read_text())
+    for entry in data.get("boards", {}).values():
+        for key in [k for k in entry if k.startswith("P_")]:
+            del entry[key]
+        for state in entry.get("states", {}) or {}:
+            entry["states"][state] = []
+    Path(dst).write_text(yaml.safe_dump(data))
+    return Path(dst)
+
+
 def sc_pairs():
     """Measured DSCNN_64_SC pairs on every board (the Pi at 1 and 4 threads)."""
     return [p for p in ee.load_pairs(SUMMARIES) if p.model in SC_MODELS and p.status == "ok"
@@ -145,14 +157,17 @@ class PowerSourceTests(unittest.TestCase):
     def test_measured_without_samples_falls_back_and_says_so(self):
         """No samples yet: datasheet numbers, energy_source stays 'estimated'."""
         a = we.energy_per_window_mj("ESP32-S3", 0.033, 1.0, 1.0)
-        b = we.energy_per_window_mj("ESP32-S3", 0.033, 1.0, 1.0, power_source="measured")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = empty_measured(ee.DEFAULT_MEASURED, Path(tmp) / "measured.yaml")
+            b = we.energy_per_window_mj("ESP32-S3", 0.033, 1.0, 1.0, power_source="measured", measured_path=path)
         self.assertAlmostEqual(a.energy_mj, b.energy_mj, places=12)
         self.assertEqual(b.energy_source, "estimated")
         self.assertTrue(any("datasheet" in line for line in b.power_provenance))
 
     def test_measured_samples_are_used(self):
         """With active and listen samples, S <= L uses only measured power."""
-        data = yaml.safe_load(ee.DEFAULT_MEASURED.read_text())
+        with tempfile.TemporaryDirectory() as tmp0:
+            data = yaml.safe_load(empty_measured(ee.DEFAULT_MEASURED, Path(tmp0) / "m.yaml").read_text())
         data["boards"]["esp32s3"]["states"]["inference"] = [{"power_w_mean": 0.30, "power_resolution_w": 0.001}]
         data["boards"]["esp32s3"]["states"]["listen"] = [{"power_w_mean": 0.20, "power_resolution_w": 0.001}]
         with tempfile.TemporaryDirectory() as tmp:

@@ -21,33 +21,410 @@
 
 schema_version: 1
 instrument:
-  meter: "INA228 (VBUS only) read by Raspberry Pi 4 over I2C"
-  breakouts: "Adafruit 5978 USB-C plug breakout + laptop-side breakout, USB-C to micro-USB adapters"
+  meter: INA228 (VBUS only) read by Raspberry Pi 4 over I2C
+  breakouts: Adafruit 5978 USB-C plug breakout + laptop-side breakout, USB-C to micro-USB
+    adapters
   shunt_ohms: 0.015
-  adc_range: "+-40.96 mV"
-
+  adc_range: +-40.96 mV
 boards:
   rp2040:
-    # Which NINA state the deployment uses (sets P_active/P_listen); the other
-    # pair is kept for comparison.
     nina_for_selection: reset
     states:
       inference_nina_free: []
       listen_nina_free: []
       inference_nina_reset: []
       listen_nina_reset: []
-      # Mic off, CPU idle: for the microphone's own cost (listen minus this).
       idle_mic_off_nina_free: []
       idle_mic_off_nina_reset: []
   esp32s3:
     states:
-      inference: []
-      listen: []
-      idle_mic_off: []
+      inference:
+      - power_w_mean: 0.438834
+        power_w_std: 0.0158584
+        volts_mean: 5.0254
+        amps_mean: 0.0873249
+        amps_std: 0.00318706
+        amps_min: 0.0585625
+        amps_max: 0.0887448
+        n: 2817
+        seconds: 59.983
+        rate_hz: 46.95
+        power_resolution_w: 2.6174e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 1
+        t_start: 1795997661.873
+        label: esp32s3_inference
+        recorded_utc: '2026-11-30T00:17:21+00:00'
+        note: variant esp32s3_inference; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.440278
+        power_w_std: 0.0158893
+        volts_mean: 5.02525
+        amps_mean: 0.0876148
+        amps_std: 0.00319342
+        amps_min: 0.0587917
+        amps_max: 0.0890469
+        n: 2818
+        seconds: 59.991
+        rate_hz: 46.96
+        power_resolution_w: 2.61732e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 2
+        t_start: 1795997721.891
+        label: esp32s3_inference
+        recorded_utc: '2026-11-30T00:17:21+00:00'
+        note: variant esp32s3_inference; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.441287
+        power_w_std: 0.0158867
+        volts_mean: 5.02517
+        amps_mean: 0.0878171
+        amps_std: 0.00319314
+        amps_min: 0.059
+        amps_max: 0.0892135
+        n: 2818
+        seconds: 59.996
+        rate_hz: 46.95
+        power_resolution_w: 2.61728e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 3
+        t_start: 1795997781.916
+        label: esp32s3_inference
+        recorded_utc: '2026-11-30T00:17:21+00:00'
+        note: variant esp32s3_inference; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      listen:
+      - power_w_mean: 0.302688
+        power_w_std: 0.000529587
+        volts_mean: 5.04941
+        amps_mean: 0.0599452
+        amps_std: 0.000105329
+        amps_min: 0.0597552
+        amps_max: 0.0612292
+        n: 2817
+        seconds: 59.982
+        rate_hz: 46.95
+        power_resolution_w: 2.6299e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 1
+        t_start: 1795997897.704
+        label: esp32s3_listen
+        recorded_utc: '2026-11-30T00:21:17+00:00'
+        note: variant esp32s3_listen; INA228 inline on USB-A VBUS (laptop port), 15
+          mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.302281
+        power_w_std: 0.000545982
+        volts_mean: 5.04952
+        amps_mean: 0.0598634
+        amps_std: 0.000108763
+        amps_min: 0.0596771
+        amps_max: 0.0615156
+        n: 2817
+        seconds: 59.981
+        rate_hz: 46.95
+        power_resolution_w: 2.62996e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 2
+        t_start: 1795997957.721
+        label: esp32s3_listen
+        recorded_utc: '2026-11-30T00:21:17+00:00'
+        note: variant esp32s3_listen; INA228 inline on USB-A VBUS (laptop port), 15
+          mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.302062
+        power_w_std: 0.00050749
+        volts_mean: 5.04961
+        amps_mean: 0.0598188
+        amps_std: 0.000101296
+        amps_min: 0.0596615
+        amps_max: 0.0610677
+        n: 2818
+        seconds: 59.997
+        rate_hz: 46.95
+        power_resolution_w: 2.63e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 3
+        t_start: 1795998017.737
+        label: esp32s3_listen
+        recorded_utc: '2026-11-30T00:21:17+00:00'
+        note: variant esp32s3_listen; INA228 inline on USB-A VBUS (laptop port), 15
+          mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      idle_mic_off:
+      - power_w_mean: 0.293278
+        power_w_std: 0.000498276
+        volts_mean: 5.05112
+        amps_mean: 0.0580619
+        amps_std: 9.94283e-05
+        amps_min: 0.0579219
+        amps_max: 0.0595885
+        n: 2817
+        seconds: 59.982
+        rate_hz: 46.95
+        power_resolution_w: 2.63079e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 1
+        t_start: 1795998133.126
+        label: esp32s3_idle_mic_off
+        recorded_utc: '2026-11-30T00:25:12+00:00'
+        note: variant esp32s3_idle_mic_off; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.293049
+        power_w_std: 0.00049042
+        volts_mean: 5.04837
+        amps_mean: 0.0580481
+        amps_std: 9.20801e-05
+        amps_min: 0.0579323
+        amps_max: 0.0593594
+        n: 2817
+        seconds: 59.979
+        rate_hz: 46.95
+        power_resolution_w: 2.62936e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 2
+        t_start: 1795998193.143
+        label: esp32s3_idle_mic_off
+        recorded_utc: '2026-11-30T00:25:12+00:00'
+        note: variant esp32s3_idle_mic_off; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.292846
+        power_w_std: 0.000458299
+        volts_mean: 5.04589
+        amps_mean: 0.0580365
+        amps_std: 9.16255e-05
+        amps_min: 0.0578906
+        amps_max: 0.0593229
+        n: 2817
+        seconds: 59.984
+        rate_hz: 46.95
+        power_resolution_w: 2.62807e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 3
+        t_start: 1795998253.156
+        label: esp32s3_idle_mic_off
+        recorded_utc: '2026-11-30T00:25:12+00:00'
+        note: variant esp32s3_idle_mic_off; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      listen_logmel:
+      - power_w_mean: 0.309733
+        power_w_std: 0.00327527
+        volts_mean: 5.0441
+        amps_mean: 0.061405
+        amps_std: 0.000654619
+        amps_min: 0.059625
+        amps_max: 0.0638646
+        n: 2817
+        seconds: 59.985
+        rate_hz: 46.94
+        power_resolution_w: 2.62713e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 1
+        t_start: 1795998368.629
+        label: esp32s3_listen_logmel
+        recorded_utc: '2026-11-30T00:29:08+00:00'
+        note: variant esp32s3_listen_logmel; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.309899
+        power_w_std: 0.00319522
+        volts_mean: 5.04428
+        amps_mean: 0.0614358
+        amps_std: 0.000638477
+        amps_min: 0.0596615
+        amps_max: 0.0638229
+        n: 2817
+        seconds: 59.985
+        rate_hz: 46.94
+        power_resolution_w: 2.62723e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 2
+        t_start: 1795998428.649
+        label: esp32s3_listen_logmel
+        recorded_utc: '2026-11-30T00:29:08+00:00'
+        note: variant esp32s3_listen_logmel; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.310013
+        power_w_std: 0.00329357
+        volts_mean: 5.04445
+        amps_mean: 0.0614563
+        amps_std: 0.000658047
+        amps_min: 0.0596563
+        amps_max: 0.0645313
+        n: 2817
+        seconds: 59.985
+        rate_hz: 46.95
+        power_resolution_w: 2.62732e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 3
+        t_start: 1795998488.669
+        label: esp32s3_listen_logmel
+        recorded_utc: '2026-11-30T00:29:08+00:00'
+        note: variant esp32s3_listen_logmel; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      sleep:
+      - power_w_mean: 0.166509
+        power_w_std: 0.0141888
+        volts_mean: 5.07084
+        amps_mean: 0.032838
+        amps_std: 0.00282746
+        amps_min: 0.0323958
+        amps_max: 0.0588073
+        n: 2817
+        seconds: 59.984
+        rate_hz: 46.95
+        power_resolution_w: 2.64106e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 1
+        t_start: 1795998602.95
+        label: esp32s3_light_sleep
+        recorded_utc: '2026-11-30T00:33:02+00:00'
+        note: variant esp32s3_light_sleep; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.167204
+        power_w_std: 0.01392
+        volts_mean: 5.07084
+        amps_mean: 0.032975
+        amps_std: 0.00277376
+        amps_min: 0.0324375
+        amps_max: 0.0587552
+        n: 2817
+        seconds: 59.985
+        rate_hz: 46.95
+        power_resolution_w: 2.64106e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 2
+        t_start: 1795998662.97
+        label: esp32s3_light_sleep
+        recorded_utc: '2026-11-30T00:33:02+00:00'
+        note: variant esp32s3_light_sleep; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+      - power_w_mean: 0.168824
+        power_w_std: 0.0137135
+        volts_mean: 5.07061
+        amps_mean: 0.0332959
+        amps_std: 0.0027326
+        amps_min: 0.0325052
+        amps_max: 0.058724
+        n: 2817
+        seconds: 59.985
+        rate_hz: 46.95
+        power_resolution_w: 2.64094e-05
+        current_lsb_a: 5.20833e-06
+        die_temp_c: 23.38
+        shunt_ohms: 0.015
+        adc_range: 1
+        window: 3
+        t_start: 1795998722.989
+        label: esp32s3_light_sleep
+        recorded_utc: '2026-11-30T00:33:02+00:00'
+        note: variant esp32s3_light_sleep; INA228 inline on USB-A VBUS (laptop port),
+          15 mOhm (R015), ADC +-40.96 mV; offset -60.7 uA / -0.31 mW (no load, 2026-11-29)
+    P_active:
+      watts:
+      - 0.439118
+      - 0.441623
+      measured: true
+      state: inference
+      mean_w: 0.440443
+      std_w: 0.01591
+      rate_hz: 46.95
+      duration_s: 180.0
+      samples: 8453
+      windows: 3
+      offset_w_subtracted: -0.000309797
+      source: INA228 on the USB VBUS supply, 3 windows of state inference
+    P_listen:
+      watts:
+      - 0.302345
+      - 0.303024
+      measured: true
+      state: listen
+      mean_w: 0.302653
+      std_w: 0.000588
+      rate_hz: 46.95
+      duration_s: 180.0
+      samples: 8452
+      windows: 3
+      offset_w_subtracted: -0.000309797
+      source: INA228 on the USB VBUS supply, 3 windows of state listen
+    P_sleep:
+      watts:
+      - 0.166792
+      - 0.16916
+      measured: false
+      state: sleep
+      mean_w: 0.167822
+      std_w: 0.013976
+      rate_hz: 46.95
+      duration_s: 180.0
+      samples: 8451
+      windows: 3
+      offset_w_subtracted: -0.000309797
+      source: 'SUSPECT, not used (measured: false, so the estimator keeps board_power.yaml''s
+        P_sleep). Light sleep (CREST_POWER_STATE 5, 1 s timer wakes) read 167 mW /
+        33 mA at USB VBUS, ~7x the datasheet upper bound, with a large spread (std
+        ~14 mW vs 0.5 mW idle). The board stayed USB-enumerated during the run and
+        no POWER_STATE_END line arrived, so the sleep / wake count could not be confirmed.
+        Likely USB-Serial/JTAG kept powered while a host is attached plus board overhead
+        (unverified). Re-measure with D+/D- disconnected (powered, not enumerated).'
   rpi4:
-    # Optional: the Pi can also be measured through the same INA228 (VBUS on
-    # its USB-C input) while it reads the INA228 itself.
     states:
       idle: []
       active_1t: []
       active_4t: []
+    P_listen:
+      watts:
+      - 2.7
+      - 2.89
+      measured: false
+      source: 'NOT measured on the INA228 harness: a laptop USB-A port cannot supply
+        a Pi 4 reliably (decided 2026-11-29). Published figure from board_power.yaml
+        used instead: idle 2.7 W (Pi Dramble) - 2.89 W (Raspberry Pi thermal testing).'
+    P_active:
+      threads_1:
+        watts:
+        - 3.63
+        - 5.09
+        measured: false
+        source: 'NOT measured on the INA228 harness: a laptop USB-A port cannot supply
+          a Pi 4 reliably (decided 2026-11-29). Published figure from board_power.yaml
+          used instead: 1-thread range derived from published idle / 4-core figures.'

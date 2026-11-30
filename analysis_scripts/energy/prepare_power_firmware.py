@@ -16,6 +16,13 @@ Every variant is the staged latency sketch with ``CREST_POWER_STATE`` set
 | esp32s3_inference               | ESP32-S3 | continuous inference          | -        |
 | esp32s3_listen                  | ESP32-S3 | listening: mic on, CPU idle   | -        |
 | esp32s3_idle_mic_off            | ESP32-S3 | CPU idle, mic off             | -        |
+| esp32s3_listen_logmel           | ESP32-S3 | mic on + streaming log-mel    | -        |
+| esp32s3_light_sleep             | ESP32-S3 | light sleep, 1 s timer wakes  | -        |
+
+listen_logmel computes one front-end frame per 10 ms hop (64 mel, NAS v1,
+int8 feature window): a check on the energy model's duty term
+(P_listen + duty * (P_active - P_listen)), not an input to it.
+light_sleep is P_sleep; the ESP32's USB serial link drops while it sleeps.
 
 "listen" is P_listen in the energy model; listen minus idle_mic_off is the
 microphone's own cost.
@@ -52,7 +59,9 @@ OUT_DIR = SCRIPT_DIR / "results" / "power_firmware"
 WINDOW, CHANNELS = 98, 64
 # Arena sizes that worked for SC_5 1s in the latency bench (memory.md 9, 14).
 ARENA_KB = {"rp2040": 46, "xiao_esp32s3": 51}
-STATE_IDS = {"inference": 1, "listen": 2, "idle_mic_off": 3}
+STATE_IDS = {"inference": 1, "listen": 2, "idle_mic_off": 3, "listen_logmel": 4, "light_sleep": 5}
+# Normalization stats for the streaming front end in listen_logmel (values don't change power).
+LOGMEL_MANIFEST = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results" / "inputs" / "pilot_joint_4" / "features_64" / "manifest.json"
 VARIANTS: Dict[str, Dict[str, Any]] = {
     "rp2040_inference": {"board": "rp2040", "state": "inference", "options": {}},
     "rp2040_listen": {"board": "rp2040", "state": "listen", "options": {}},
@@ -63,6 +72,8 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     "esp32s3_inference": {"board": "xiao_esp32s3", "state": "inference", "options": {"cpu_mhz": 240}},
     "esp32s3_listen": {"board": "xiao_esp32s3", "state": "listen", "options": {"cpu_mhz": 240}},
     "esp32s3_idle_mic_off": {"board": "xiao_esp32s3", "state": "idle_mic_off", "options": {"cpu_mhz": 240}},
+    "esp32s3_listen_logmel": {"board": "xiao_esp32s3", "state": "listen_logmel", "options": {"cpu_mhz": 240}},
+    "esp32s3_light_sleep": {"board": "xiao_esp32s3", "state": "light_sleep", "options": {"cpu_mhz": 240}},
 }
 
 
@@ -71,8 +82,20 @@ def stage(variant: str) -> Path:
     target = OUT_DIR / variant
     if target.exists():
         shutil.rmtree(target)
-    shutil.copytree(CANDIDATE, target, ignore=shutil.ignore_patterns(".arduino-build", "*.ino"))
+    shutil.copytree(CANDIDATE, target, ignore=shutil.ignore_patterns(".arduino-build", "*.ino", "common"))
     shutil.copyfile(REPO_ROOT / "sketches" / "crest_inference_latency.ino", target / f"{variant}.ino")
+    # Always the current sketches/common (a staged candidate keeps a copy from its staging date).
+    shutil.copytree(REPO_ROOT / "sketches" / "common", target / "common")
+    if VARIANTS[variant]["state"] == "listen_logmel":
+        sys.path.insert(0, str(REPO_ROOT / "analysis_scripts" / "rp2040_logmel"))
+        import export_logmel_norm_tables as norm
+        import golden_logmel
+        golden_logmel.vendor_kissfft(target / "common")
+        mean, std = norm.load_stats(LOGMEL_MANIFEST)
+        scale, zero_point = norm.model_input_quantization(CANDIDATE / "g_model.tflite")
+        (target / "common" / "crest_logmel_norm.h").write_text(
+            norm.render(mean, std, scale, zero_point, {"manifest": str(LOGMEL_MANIFEST.relative_to(REPO_ROOT)),
+                                                       "model": MODEL}), encoding="utf-8")
     return target
 
 

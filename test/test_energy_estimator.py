@@ -233,3 +233,48 @@ class CsvLoadingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeasuredBlockTests(unittest.TestCase):
+    """board_power_measured.yaml P_* blocks (record_power_measurement.py --summarize)."""
+
+    def _write(self, tmp, boards):
+        path = Path(tmp) / "measured.yaml"
+        path.write_text(yaml.safe_dump({"schema_version": 1, "boards": boards}))
+        return path
+
+    def test_blocks_are_used_and_unmeasured_blocks_ignored(self):
+        power = ee.load_power()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, {"esp32s3": {"states": {}, "P_active": {"watts": [0.43, 0.45], "measured": True,
+                                                                             "state": "inference", "windows": 3},
+                                                 "P_listen": {"watts": [0.30, 0.31], "measured": True, "state": "listen",
+                                                              "windows": 3},
+                                                 "P_sleep": {"watts": [0.16, 0.17], "measured": False}}})
+            merged, provenance = ee.apply_measured(power, path)
+        self.assertEqual(merged["esp32s3"].active[1], (0.43, 0.45))
+        self.assertEqual(merged["esp32s3"].listen, (0.30, 0.31))
+        self.assertEqual(merged["esp32s3"].sleep, power["esp32s3"].sleep)  # measured: false -> datasheet
+        self.assertIn("esp32s3.sleep: datasheet (not measured)", provenance)
+
+    def test_measured_sleep_block_is_used(self):
+        power = ee.load_power()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, {"esp32s3": {"states": {}, "P_sleep": {"watts": [0.01, 0.02], "measured": True,
+                                                                            "state": "sleep", "windows": 2}}})
+            merged, provenance = ee.apply_measured(power, path)
+        self.assertEqual(merged["esp32s3"].sleep, (0.01, 0.02))
+        self.assertTrue(any(p.startswith("esp32s3.sleep: measured block") for p in provenance))
+
+    def test_summarize_builds_offset_corrected_blocks(self):
+        sys.path.insert(0, str(ENERGY_DIR))
+        import record_power_measurement as rpm
+        windows = [{"power_w_mean": 0.30, "power_w_std": 0.001, "power_resolution_w": 2.6e-5, "n": 100, "seconds": 60.0,
+                    "rate_hz": 47.0}, {"power_w_mean": 0.31, "power_w_std": 0.001, "power_resolution_w": 2.6e-5,
+                                       "n": 100, "seconds": 60.0, "rate_hz": 47.0}]
+        block = rpm.block_from_windows(windows, "listen", -0.0003, "test")
+        self.assertAlmostEqual(block["mean_w"], 0.3053, places=6)
+        self.assertAlmostEqual(block["watts"][0], 0.3003 - 2.6e-5, places=6)
+        self.assertAlmostEqual(block["watts"][1], 0.3103 + 2.6e-5, places=6)
+        self.assertEqual((block["duration_s"], block["samples"], block["windows"]), (120.0, 200, 2))
+        self.assertGreater(block["std_w"], 0.005)  # includes the spread between the window means

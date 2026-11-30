@@ -219,9 +219,11 @@ def apply_measured(
     """Override datasheet values with measured ones where samples exist.
 
     Returns the merged power table and one provenance line per board/value
-    (``measured (n windows)`` or ``datasheet (no measurement)``). P_sleep is
-    never measured here, so it always stays from board_power.yaml; on the Pi
-    P_sleep follows the measured idle value (no board sleep).
+    (``measured ...`` or ``datasheet (no measurement)``). A board's
+    ``P_active`` / ``P_listen`` / ``P_sleep`` block (board_power.yaml structure,
+    written by ``record_power_measurement.py --summarize``) is used when it is
+    marked ``measured``; otherwise the raw ``states`` windows, otherwise the
+    datasheet. On the Pi P_sleep follows the idle value (no board sleep).
     """
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     merged: Dict[str, BoardPower] = {}
@@ -233,7 +235,20 @@ def apply_measured(
         active = dict(board.active)
         listen, sleep = board.listen, board.sleep
 
+        def block(value_name: str) -> Optional[dict]:
+            """The P_active / P_listen / P_sleep block for a value, if it is marked measured."""
+            if value_name.startswith("active_"):
+                found = (entry.get("P_active") or {}).get(f"threads_{value_name.split('_')[1]}")
+            else:
+                found = entry.get({"active": "P_active", "listen": "P_listen", "sleep": "P_sleep"}[value_name])
+            return found if isinstance(found, dict) and found.get("measured") and found.get("watts") else None
+
         def pick(value_name: str, current: Tuple[float, float]) -> Tuple[float, float]:
+            summary = block(value_name)
+            if summary:
+                provenance.append(f"{name}.{value_name}: measured block {summary.get('state')} "
+                                  f"({summary.get('windows')} windows)")
+                return _range(summary["watts"])
             state = mapping.get(value_name)
             windows = states.get(state) or [] if state else []
             measured = measured_range(windows)
@@ -250,8 +265,11 @@ def apply_measured(
             for threads in sorted(active):
                 active[threads] = pick("active", active[threads])
             listen = pick("listen", listen)
-        provenance.append(f"{name}.sleep: " + ("= listen (measured idle)" if name == "rpi4" and listen != board.listen
-                                               else "datasheet (not measured)"))
+        if name != "rpi4" and block("sleep"):
+            sleep = pick("sleep", sleep)
+        else:
+            provenance.append(f"{name}.sleep: " + ("= listen (measured idle)" if name == "rpi4" and listen != board.listen
+                                                   else "datasheet (not measured)"))
         merged[name] = BoardPower(active=active, listen=listen, sleep=sleep)
     return merged, provenance
 

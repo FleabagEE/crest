@@ -137,10 +137,25 @@
 #ifndef CREST_POWER_SETTLE_S
 #define CREST_POWER_SETTLE_S 10
 #endif
-#if CREST_POWER_STATE < 0 || CREST_POWER_STATE > 3
-#error "CREST_POWER_STATE must be 0, 1, 2 or 3"
+#if CREST_POWER_STATE < 0 || CREST_POWER_STATE > 5
+#error "CREST_POWER_STATE must be 0..5"
 #endif
-#if CREST_POWER_STATE == 2
+// 4 = listening + streaming log-mel (mic on; one front-end frame per 10 ms hop,
+//     quantized into a 101-frame int8 feature window): a check on the energy
+//     model's duty term, not P_listen itself. 5 = light sleep (timer wake every
+//     second): P_sleep. Both ESP32-S3 only for now.
+#if (CREST_POWER_STATE == 4 || CREST_POWER_STATE == 5) && !defined(ARDUINO_ARCH_ESP32)
+#error "CREST_POWER_STATE 4 and 5 are implemented for the ESP32-S3 only"
+#endif
+#if CREST_POWER_STATE == 4
+#define CREST_LOGMEL_FFT_BITS 32
+#define CREST_LOGMEL_VENDORED_KISSFFT 1
+#include "common/crest_logmel.h"
+#endif
+#if CREST_POWER_STATE == 5
+#include <esp_sleep.h>
+#endif
+#if CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
 #if defined(ARDUINO_ARCH_ESP32)
 #include <ESP_I2S.h>
 #define CREST_MIC_PDM_CLK_PIN 42
@@ -370,7 +385,7 @@ bool FillInputTensor() {
   return true;
 }
 
-#if CREST_POWER_STATE == 2
+#if CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
 // Microphone capture for the listening state. Samples are counted (and the
 // last buffer's peak kept) so the END line shows the mic really ran.
 int16_t g_mic_buffer[512];
@@ -395,10 +410,46 @@ bool StartMic() {
   return g_crest_mic_i2s.begin(I2S_MODE_PDM_RX, CREST_MIC_SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
+#if CREST_POWER_STATE == 4
+// Streaming front end: every 160 new samples, one frame over the last 400
+// samples, quantized into the next row of a 101-frame int8 feature window.
+int16_t g_hist[CREST_LOGMEL_FRAME_LENGTH];
+int16_t g_hop[CREST_LOGMEL_HOP_LENGTH];
+int g_hop_fill = 0;
+int32_t g_frame_ln[CREST_LOGMEL_NUM_MELS];
+int8_t g_features[CREST_LOGMEL_FRAMES(CREST_LOGMEL_SAMPLE_RATE) * CREST_LOGMEL_NUM_MELS];
+int g_feature_row = 0;
+volatile uint32_t g_frames = 0;
+
+void ProcessHop() {
+  memmove(g_hist, g_hist + CREST_LOGMEL_HOP_LENGTH,
+          (CREST_LOGMEL_FRAME_LENGTH - CREST_LOGMEL_HOP_LENGTH) * sizeof(int16_t));
+  memcpy(g_hist + CREST_LOGMEL_FRAME_LENGTH - CREST_LOGMEL_HOP_LENGTH, g_hop, sizeof(g_hop));
+  crest_logmel::frame(g_hist, g_frame_ln);
+  int8_t* row = &g_features[g_feature_row * CREST_LOGMEL_NUM_MELS];
+  for (int m = 0; m < CREST_LOGMEL_NUM_MELS; ++m) row[m] = crest_logmel::quantize(g_frame_ln[m], m);
+  g_feature_row = (g_feature_row + 1) % CREST_LOGMEL_FRAMES(CREST_LOGMEL_SAMPLE_RATE);
+  ++g_frames;
+}
+
+void StreamSamples(int samples) {
+  for (int i = 0; i < samples; ++i) {
+    g_hop[g_hop_fill++] = g_mic_buffer[i];
+    if (g_hop_fill == CREST_LOGMEL_HOP_LENGTH) {
+      ProcessHop();
+      g_hop_fill = 0;
+    }
+  }
+}
+#endif
+
 // Blocks on the I2S DMA (CPU idle) for about 32 ms per call.
 void CaptureMic() {
   const size_t bytes = g_crest_mic_i2s.readBytes(reinterpret_cast<char*>(g_mic_buffer), sizeof(g_mic_buffer));
   TrackMicBuffer(static_cast<int>(bytes / sizeof(int16_t)));
+#if CREST_POWER_STATE == 4
+  StreamSamples(static_cast<int>(bytes / sizeof(int16_t)));
+#endif
 }
 #else
 void OnPdmData() {
@@ -437,7 +488,8 @@ void PrintPowerState(const char* tag, uint32_t cycle) {
   Serial.print(" cycle=");
   Serial.print(cycle);
   Serial.print(" state=");
-  Serial.print(CREST_POWER_STATE == 1 ? "inference" : (CREST_POWER_STATE == 2 ? "listen_mic_on" : "idle_mic_off"));
+  Serial.print(CREST_POWER_STATE == 1 ? "inference" : CREST_POWER_STATE == 2 ? "listen_mic_on"
+               : CREST_POWER_STATE == 3 ? "idle_mic_off" : CREST_POWER_STATE == 4 ? "listen_logmel" : "light_sleep");
   Serial.print(" model=");
   Serial.print(CREST_MODEL_ID);
   Serial.print(" hold_s=");
@@ -459,7 +511,15 @@ void PrintPowerState(const char* tag, uint32_t cycle) {
 void RunPowerStateForever() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, CREST_LED_OFF);
-#if CREST_POWER_STATE == 2
+#if CREST_POWER_STATE == 4
+  if (crest_logmel::init() == 0) {
+    while (true) {
+      Serial.println("POWER_STATE_ERROR logmel_init_failed");
+      delay(1000);
+    }
+  }
+#endif
+#if CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
   if (!StartMic()) {
     while (true) {
       Serial.println("POWER_STATE_ERROR mic_start_failed");
@@ -477,15 +537,25 @@ void RunPowerStateForever() {
     Serial.flush();
     const uint32_t start_ms = millis();
     uint32_t invokes = 0;
-#if CREST_POWER_STATE == 2
+#if CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
     const uint32_t mic_start = g_mic_samples;
+#endif
+#if CREST_POWER_STATE == 4
+    const uint32_t frames_start = g_frames;
+#endif
+#if CREST_POWER_STATE == 5
+    uint32_t wakes = 0;
+    esp_sleep_enable_timer_wakeup(1000000ULL);  // 1 s light sleep per iteration
 #endif
     while (millis() - start_ms < hold_ms) {
 #if CREST_POWER_STATE == 1
       interpreter->Invoke();
       ++invokes;
-#elif CREST_POWER_STATE == 2
+#elif CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
       CaptureMic();
+#elif CREST_POWER_STATE == 5
+      // The USB serial link drops while asleep; the power still flows through VBUS.
+      if (esp_light_sleep_start() == ESP_OK) ++wakes;
 #else
       delay(1000);
 #endif
@@ -500,7 +570,18 @@ void RunPowerStateForever() {
       Serial.print(" mean_invoke_us=");
       Serial.print(static_cast<unsigned long>(static_cast<uint64_t>(elapsed_ms) * 1000ULL / invokes));
     }
-#if CREST_POWER_STATE == 2
+#if CREST_POWER_STATE == 4
+    // Expect about 100 frames per second (one per 10 ms hop).
+    Serial.print(" frames=");
+    Serial.print(g_frames - frames_start);
+    Serial.print(" frame_rate_hz=");
+    Serial.print(static_cast<unsigned long>(static_cast<uint64_t>(g_frames - frames_start) * 1000ULL / elapsed_ms));
+#endif
+#if CREST_POWER_STATE == 5
+    Serial.print(" light_sleep_wakes=");
+    Serial.print(wakes);
+#endif
+#if CREST_POWER_STATE == 2 || CREST_POWER_STATE == 4
     // Expect about CREST_MIC_SAMPLE_RATE * elapsed_ms / 1000 samples.
     Serial.print(" mic_samples=");
     Serial.print(g_mic_samples - mic_start);

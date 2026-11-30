@@ -76,7 +76,14 @@ class RecordAndMeasuredSourceTests(unittest.TestCase):
         power = ee.load_power()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "m.yaml"
-            shutil.copyfile(ENERGY_DIR / "board_power_measured.yaml", path)
+            # The "nothing measured yet" case: no samples and no P_* blocks.
+            data = yaml.safe_load((ENERGY_DIR / "board_power_measured.yaml").read_text())
+            for entry in data["boards"].values():
+                for key in [k for k in entry if k.startswith("P_")]:
+                    del entry[key]
+                for state in entry.get("states", {}) or {}:
+                    entry["states"][state] = []
+            path.write_text(yaml.safe_dump(data))
             merged, provenance = ee.apply_measured(power, path)
             self.assertEqual(merged, power)
             self.assertTrue(all("datasheet" in line or "not measured" in line for line in provenance))
