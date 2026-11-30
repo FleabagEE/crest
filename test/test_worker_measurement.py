@@ -146,5 +146,35 @@ class LatencyRuleTests(unittest.TestCase):
             wm.logmel_window_s("Pi4", 1.0, threads=4)
 
 
+class RoundingTests(unittest.TestCase):
+    """report.csv latency columns: 3 decimals, latency = written log-mel + written inference."""
+
+    def test_float_noise_is_rounded(self):
+        got = wm.latency_and_energy_fields("ESP32-S3", 0.28930400000000003, 1.0, 1.0, mel_bins=128)
+        self.assertEqual(got["inference_latency_ms"], 289.304)
+        self.assertEqual(got["logmel_latency_ms"], 69.147)
+        self.assertEqual(got["latency_ms"], round(69.147 + 289.304, 3))
+        self.assertEqual(repr(got["latency_ms"]), "358.451")
+
+    def test_four_decimal_logmel_and_exact_sum(self):
+        """The Pi's 10.0614 ms log-mel is written as 10.061; the sum of the written parts is exact."""
+        got = wm.latency_and_energy_fields("Pi4", 0.0051234567, 1.0, 1.0)
+        self.assertEqual((got["logmel_latency_ms"], got["inference_latency_ms"]), (10.061, 5.123))
+        self.assertEqual(got["latency_ms"], round(10.061 + 5.123, 3))
+        self.assertAlmostEqual(got["details"]["latency_ms_unrounded"], 10.0614 + 5.1234567, places=9)
+
+    def test_limit_uses_the_unrounded_latency(self):
+        """0.0004 ms over the stride is still infeasible even though it rounds to the limit."""
+        t = 1.0 - 0.064692 + 0.0000004
+        got = wm.latency_and_energy_fields("ESP32-S3", t, 1.0, 1.0)
+        self.assertEqual((got["measurement_status"], got["measurement_failure_reason"]), ("infeasible", "latency_limit"))
+        self.assertEqual(got["latency_ms"], 1000.0)
+
+    def test_energy_uses_the_unrounded_inference_time(self):
+        t = 0.0329094
+        got = wm.latency_and_energy_fields("ESP32-S3", t, 1.0, 1.0)
+        self.assertAlmostEqual(got["energy_mj"], we.energy_per_window_mj("ESP32-S3", t, 1.0, 1.0).energy_mj, places=12)
+
+
 if __name__ == "__main__":
     unittest.main()

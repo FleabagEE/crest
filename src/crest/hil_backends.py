@@ -44,7 +44,9 @@ import importlib.util
 import logging
 import re
 import math
+import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -52,7 +54,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = REPO_ROOT / "analysis_scripts" / "rp2040_latency_bench"
@@ -83,6 +85,14 @@ ESP32_STATIC_DRAM_LIMIT = 284_404
 FRONTEND_OVERHEAD_BYTES = {("RP2040", 64): 27_348, ("RP2040", 128): 34_068,
                            ("ESP32-S3", 64): 26_324, ("ESP32-S3", 128): 33_044}
 ESP32_PSRAM_MAX_KB = 4096
+# Wall-clock limit for one bench run (compile + upload + warm-up + timed runs), per board.
+# Observed with a warm build cache: ESP32-S3 18-65 s, RP2040 ~30 s; well under the host's
+# measurement_timeout_s (120 s in the sample config). A cold RP2040 compile took 316 s:
+# warm the cache first (crest.hil_warm_cache) or raise --bench-timeout-s.
+BENCH_TIMEOUT_S = {"RP2040": 100.0, "ESP32-S3": 90.0}
+# After SIGKILL, how long to wait for the bench process to be reaped (a process in
+# uninterruptible USB I/O can outlive SIGKILL for a while).
+KILL_REAP_S = 10.0
 PESSIMISTIC_MAC_PER_S = 1.0e6
 LOG = logging.getLogger("crest.hil_backends")
 DEFAULT_BUILD_CACHE = REPO_ROOT / "analysis_scripts" / "hil_worker" / "results" / "build_cache"
@@ -116,6 +126,92 @@ class Trial:
     model_path: Path
     request: Mapping[str, Any]
     workdir: Path
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """SIGKILL the process group led by ``proc`` (bench, arduino-cli, esptool, ...) and reap it."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=KILL_REAP_S)
+    except subprocess.TimeoutExpired:
+        LOG.error("bench process %d did not exit %.0f s after SIGKILL (stuck in USB I/O?)", proc.pid, KILL_REAP_S)
+
+
+def run_in_group(cmd: Sequence[str], timeout_s: Optional[float], **kwargs: Any) -> Optional[int]:
+    """Run ``cmd`` in its own process group; return its exit code, or ``None`` on timeout.
+
+    On timeout, and on any exception while waiting (Ctrl+C included: the child's
+    own group no longer receives the terminal's SIGINT), the whole group is
+    killed. A ``kill -9`` of the worker cannot do this; leftover benches are
+    found at startup instead (:func:`leftover_benches`).
+    """
+    proc = subprocess.Popen(list(cmd), start_new_session=True, **kwargs)
+    try:
+        return proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        return None
+    except BaseException:
+        _kill_group(proc)
+        raise
+
+
+def _proc_entries() -> List[Tuple[int, Path]]:
+    """``(pid, /proc/pid)`` for every process (empty where there is no /proc)."""
+    root = Path("/proc")
+    if not root.is_dir():
+        return []
+    return [(int(d.name), d) for d in root.iterdir() if d.name.isdigit()]
+
+
+def _cmdline(proc_dir: Path) -> List[str]:
+    try:
+        raw = (proc_dir / "cmdline").read_bytes()
+    except OSError:
+        return []
+    return [part.decode(errors="replace") for part in raw.split(b"\0") if part]
+
+
+def port_holders(port: str) -> List[Dict[str, Any]]:
+    """Other processes that have ``port`` open (``/proc/*/fd``), as ``{"pid", "cmdline"}``."""
+    try:
+        target = os.path.realpath(port)
+    except OSError:
+        return []
+    holders = []
+    for pid, proc_dir in _proc_entries():
+        if pid == os.getpid():
+            continue
+        try:
+            fds = list((proc_dir / "fd").iterdir())
+        except OSError:
+            continue  # gone, or not ours to inspect
+        for fd in fds:
+            try:
+                if os.path.realpath(os.readlink(fd)) == target:
+                    holders.append({"pid": pid, "cmdline": " ".join(_cmdline(proc_dir))})
+                    break
+            except OSError:
+                continue
+    return holders
+
+
+def leftover_benches(board: str, port: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Running latency-bench processes for ``board`` (or ``port``), e.g. left by a killed worker."""
+    found = []
+    for pid, proc_dir in _proc_entries():
+        if pid == os.getpid():
+            continue
+        args = _cmdline(proc_dir)
+        if not any(Path(a).name == BENCH_SCRIPT.name for a in args):
+            continue
+        pairs = dict(zip(args, args[1:]))
+        if pairs.get("--board") == board or (port and pairs.get("--port") == port):
+            found.append({"pid": pid, "cmdline": " ".join(args)})
+    return found
 
 
 def _load(path: Path, name: str) -> ModuleType:
@@ -184,12 +280,16 @@ class Backend:
         """Measure one model."""
         raise NotImplementedError
 
+    def busy(self) -> Optional[Dict[str, Any]]:
+        """Why the board cannot take a trial now (port held, leftover bench), or ``None``."""
+        return None
+
 
 class McuBackend(Backend):
     """Nano RP2040 Connect or XIAO ESP32-S3 through the latency bench."""
 
     def __init__(self, platform: str, port: Optional[str] = None, arena_step_kb: Optional[int] = None,
-                 build_cache: Optional[Path] = DEFAULT_BUILD_CACHE):
+                 build_cache: Optional[Path] = DEFAULT_BUILD_CACHE, bench_timeout_s: Optional[float] = None):
         if platform not in USB_IDS:
             raise ValueError(f"not an MCU platform: {platform}")
         self.platform = platform
@@ -198,6 +298,16 @@ class McuBackend(Backend):
         self.supported = RP2040_OPS if platform == "RP2040" else ESP32_OPS
         self.arena_step_kb = arena_step_kb or (8 if platform == "RP2040" else 32)
         self.build_cache = Path(build_cache) if build_cache is not None else None
+        self.bench_timeout_s = float(bench_timeout_s) if bench_timeout_s else BENCH_TIMEOUT_S[platform]
+
+    def busy(self) -> Optional[Dict[str, Any]]:
+        """A leftover bench for this board, or another process holding its serial port."""
+        port = self.port or find_port(self.platform)
+        benches = leftover_benches(self.board, port)
+        holders = port_holders(port) if port else []
+        if not benches and not holders:
+            return None
+        return {"platform": self.platform, "port": port, "leftover_benches": benches, "port_holders": holders}
 
     def _start_arena_kb(self, estimate: int) -> int:
         if self.platform == "RP2040":
@@ -218,8 +328,13 @@ class McuBackend(Backend):
         log = output.with_suffix(".log")
         started = time.monotonic()
         with log.open("w", encoding="utf-8") as handle:
-            subprocess.run(cmd, cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT, check=False)
+            code = run_in_group(cmd, self.bench_timeout_s, cwd=REPO_ROOT, stdout=handle, stderr=subprocess.STDOUT)
         wall_s = time.monotonic() - started
+        if code is None:
+            LOG.error("%s bench exceeded %.0f s (arena %d KiB, %s); process group killed", self.platform,
+                      self.bench_timeout_s, arena_kb, memory)
+            return {"status": "error", "reason": "bench_timeout", "timeout_s": self.bench_timeout_s,
+                    "path": str(output), "log": str(log), "wall_s": wall_s}
         if not output.exists():
             text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
             # The bench died without a results file. A serial disconnect is a transport failure.
@@ -284,7 +399,8 @@ class McuBackend(Backend):
                        "--arena-kb", str(arena_kb), "--runs", str(runs), "--warmup", str(warmup),
                        "--arena-memory", memory, "--compile-only", "--output", str(output)]
                 with output.with_suffix(".log").open("w", encoding="utf-8") as log:
-                    subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+                    # Compile only (no board): no time limit, but its own group, killed on Ctrl+C.
+                    run_in_group(cmd, None, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT)
                 text = output.read_text(encoding="utf-8") if output.exists() else ""
                 results.append({"board": self.board, "memory": memory, "compiled": "status=compiled" in text,
                                 "wall_s": round(time.monotonic() - started, 1), "log": str(output.with_suffix(".log"))})
@@ -417,6 +533,10 @@ class McuBackend(Backend):
             return BoardResult("error", "connection_error", flash_bytes=result.get("flash_bytes"), details=details)
         if reason == "timeout_no_telemetry":
             return BoardResult("error", "device_timeout", flash_bytes=result.get("flash_bytes"), details=details)
+        if reason == "bench_timeout":
+            # The bench process (compile, upload or measurement) overran --bench-timeout-s and was killed.
+            details["bench_timeout_s"] = result.get("timeout_s")
+            return BoardResult("error", "device_timeout", details=details)
         # No results file or an unknown bench reason: the bench process itself did not finish.
         return BoardResult("error", "deployment_error", details=details)
 

@@ -20,7 +20,8 @@ Implements the worker loop of the course repo's ``Hardware_Integration_Guide.md`
    inference time over ``--runs`` timed runs after ``--warmup``.
 5. Fill latency and energy with
    :func:`crest.worker_measurement.latency_and_energy_fields` (whole-window
-   log-mel + inference <= 1000 * S, streaming energy, ``estimated``), and write
+   log-mel + inference <= 1000 * S, streaming energy; power per
+   ``DEFAULT_POWER_SOURCES``: ESP32-S3 measured, others datasheet), and write
    the hardware columns once through :mod:`crest.worker_results`. A row that
    timed out or was replaced meanwhile is discarded, never overwritten.
 
@@ -62,6 +63,10 @@ RECOVERY_CHECK_REASONS = ("device_timeout", "inference_error", "connection_error
 RECOVER_WAIT_S = 30.0
 DEFAULT_RUNS = 10
 DEFAULT_WARMUP = 3
+# Power behind energy_mj, per board: the ESP32-S3 has INA228 measurements
+# (analysis_scripts/energy/board_power_measured.yaml); the others use the datasheet
+# ranges (board_power.yaml) until measured. --datasheet-power selects the datasheet for all.
+DEFAULT_POWER_SOURCES = {"RP2040": "datasheet", "ESP32-S3": "measured", "Pi4": "datasheet"}
 LOG = logging.getLogger("crest.hil_worker")
 
 
@@ -186,7 +191,7 @@ def invalid_reading(inference_s: Optional[float], samples_us) -> str:
 
 
 def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float,
-                    report_peak_ram: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+                    report_peak_ram: bool = False, power_source: str = "datasheet") -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Hardware CSV columns for a board result, and details for the journal.
 
     ``peak_ram_bytes`` is written only with ``report_peak_ram`` (its scope is not
@@ -219,7 +224,7 @@ def hardware_fields(result: hb.BoardResult, req: Request, elapsed_s: float,
     limit = req.request.get("energy_limit_mj")
     latency = wm.latency_and_energy_fields(
         req.row["platform"], t, float(req.request["L_s"]), float(req.request["S_s"]),
-        mel_bins=int(req.request["mel_bins"]), threads=1,
+        mel_bins=int(req.request["mel_bins"]), threads=1, power_source=power_source,
         energy_limit_mj=None if limit is None else float(limit))
     details["latency"] = latency.pop("details")
     fields.update(latency)
@@ -233,7 +238,18 @@ RUNTIMES = {
 }
 
 
-def method_record(req: Request, result: hb.BoardResult, runs: int, warmup: int, report_peak_ram: bool) -> Dict[str, Any]:
+ENERGY_METHODS = {
+    "datasheet": ("estimated: streaming mode model (estimate_energy.py), datasheet power ranges "
+                  "(board_power.yaml), energy_mj = midpoint of the low/high range"),
+    "measured": ("streaming mode model (estimate_energy.py) with INA228 USB-VBUS power where measured "
+                 "(board_power_measured.yaml P_* blocks), datasheet (board_power.yaml) for the rest; "
+                 "energy_source = measured only if every power value used was measured; "
+                 "energy_mj = midpoint of the low/high range"),
+}
+
+
+def method_record(req: Request, result: hb.BoardResult, runs: int, warmup: int, report_peak_ram: bool,
+                  power_source: str = "datasheet") -> Dict[str, Any]:
     """How this trial was measured (HIL_write.md step 4), for the journal."""
     platform = req.row["platform"]
     mel_bins = int(req.request["mel_bins"])
@@ -256,8 +272,8 @@ def method_record(req: Request, result: hb.BoardResult, runs: int, warmup: int, 
                        f"analysis_scripts/energy/preprocessing.yaml boards.{key}.{entry_name}.window_s[L]"),
             "source": " ".join(str(entry.get("source", "")).split()),
         },
-        "energy_method": ("estimated: streaming mode model (estimate_energy.py), datasheet power ranges "
-                          "(board_power.yaml), energy_mj = midpoint of the low/high range"),
+        "power_source": power_source,
+        "energy_method": ENERGY_METHODS[power_source],
         "latency_rule": "latency_ms = whole-window log-mel + inference <= 1000 * S_s",
         "peak_ram_reported": report_peak_ram,
     }
@@ -271,7 +287,8 @@ class Worker:
                  sink_factory: Optional[Callable[[ModuleType, Path, str], ResultSink]] = None,
                  report_peak_ram: bool = False,
                  board_present: Optional[Callable[[str], bool]] = None,
-                 recover_wait_s: float = RECOVER_WAIT_S, recover_poll_s: float = 1.0):
+                 recover_wait_s: float = RECOVER_WAIT_S, recover_poll_s: float = 1.0,
+                 power_sources: Optional[Mapping[str, str]] = None):
         self.folder = Path(folder)
         self.protocol = protocol
         self.backends = dict(backends)
@@ -286,6 +303,9 @@ class Worker:
         self.quarantined: Dict[str, Dict[str, Any]] = {}
         self.done: Set[Tuple[str, str, str]] = set()
         self.journal = self.workdir / "worker_journal.jsonl"
+        self.power_sources = dict(DEFAULT_POWER_SOURCES if power_sources is None else power_sources)
+        # Boards held by another process (leftover bench, port open elsewhere): not dispatched to.
+        self.busy: Dict[str, Dict[str, Any]] = {}
 
     def _log(self, event: str, **values: Any) -> None:
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -293,6 +313,42 @@ class Worker:
         with self.journal.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, default=str) + "\n")
         LOG.info("%s %s", event, {k: v for k, v in values.items() if k != "details"})
+
+    def startup_checks(self) -> Dict[str, Any]:
+        """Warn (never delete or kill) about stray temp files and boards held by other processes."""
+        found: Dict[str, Any] = {}
+        if self.folder.is_dir():
+            # nas/protocol.py atomic() writes NamedTemporaryFile "tmp*" next to report.csv; a kill
+            # between write and replace leaves one behind. Harmless to the CSV; Drive syncs it.
+            stray = sorted(p.name for p in self.folder.glob("tmp*") if p.is_file())
+            if stray:
+                found["stray_tmp_files"] = stray
+                LOG.warning("WARNING: %d stray temp file(s) in %s (left by an interrupted atomic write?): %s. "
+                            "Not deleted; remove them by hand once no host or worker is writing.",
+                            len(stray), self.folder, ", ".join(stray))
+                self._log("stray_tmp_files", folder=str(self.folder), files=stray)
+        for platform, backend in self.backends.items():
+            if self._board_busy(platform, backend):
+                found.setdefault("busy", []).append(platform)
+        return found
+
+    def _board_busy(self, platform: str, backend: Optional[hb.Backend] = None) -> bool:
+        """True (with a warning on each change) while another process holds ``platform``'s board."""
+        backend = backend or self.backends.get(platform)
+        info = backend.busy() if backend is not None else None
+        if info:
+            if self.busy.get(platform) != info:
+                pids = [e["pid"] for e in info.get("leftover_benches", []) + info.get("port_holders", [])]
+                LOG.warning("WARNING: %s is busy (port %s held by pid(s) %s; leftover bench from a killed "
+                            "worker?). Not dispatching to it until it is free; the pending row is left "
+                            "untouched. Stop those processes or wait for them to exit.",
+                            platform, info.get("port"), pids)
+                self._log("board_busy", platform=platform, busy=info)
+            self.busy[platform] = info
+            return True
+        if platform in self.busy:
+            self._log("board_free", platform=platform, was=self.busy.pop(platform))
+        return False
 
     def config(self) -> Optional[Dict[str, Any]]:
         """config.txt, or None if not present yet."""
@@ -338,6 +394,9 @@ class Worker:
         except NotReady as exc:
             self._log("not_ready", trial=row["trial_num"], attempt=row["attempt_id"], reason=str(exc))
             return None
+        if self._board_busy(req.row["platform"]):
+            # Not this model's fault: no result is written, the row stays pending (retried next poll).
+            return None
         return self.measure(req, run_id)
 
     def measure(self, req: Request, run_id: str) -> CommitOutcome:
@@ -370,9 +429,10 @@ class Worker:
             result = hb.BoardResult("error", "deployment_error",
                                     details={"worker_reason": "worker_exception", "error": f"{type(exc).__name__}: {exc}"})
         self._check_recovery(platform, result, req)
-        fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram)
+        power_source = self.power_sources.get(platform, "datasheet")
+        fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram, power_source)
         details["frontend"] = frontend
-        details["method"] = method_record(req, result, self.runs, self.warmup, self.report_peak_ram)
+        details["method"] = method_record(req, result, self.runs, self.warmup, self.report_peak_ram, power_source)
         outcome = self.sink_factory(self.protocol, self.folder, run_id).commit(req.row, fields)
         self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
                   outcome=outcome.outcome, outcome_detail=outcome.detail, fields=fields, details=details)
@@ -410,6 +470,7 @@ class Worker:
 
     def run(self, poll_s: float = 2.0, idle_exit_s: Optional[float] = None, max_measurements: Optional[int] = None):
         """Poll until stopped (or idle for ``idle_exit_s``, or after ``max_measurements``)."""
+        self.startup_checks()
         measured, idle_since = 0, time.monotonic()
         while True:
             outcome = self.poll_once()
@@ -432,8 +493,10 @@ def build_backends(args: argparse.Namespace) -> Dict[str, hb.Backend]:
         return {p: mock for p in PLATFORMS}
     cache = None if args.no_build_cache else args.build_cache
     backends: Dict[str, hb.Backend] = {
-        "RP2040": hb.McuBackend("RP2040", port=args.rp2040_port, build_cache=cache),
-        "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port, build_cache=cache),
+        "RP2040": hb.McuBackend("RP2040", port=args.rp2040_port, build_cache=cache,
+                                bench_timeout_s=args.rp2040_bench_timeout_s),
+        "ESP32-S3": hb.McuBackend("ESP32-S3", port=args.esp32_port, build_cache=cache,
+                                  bench_timeout_s=args.esp32_bench_timeout_s),
     }
     if args.pi_host:
         backends["Pi4"] = hb.Pi4Backend(args.pi_host, user=args.pi_user, python=args.pi_python,
@@ -467,6 +530,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--recover-wait-s", type=float, default=RECOVER_WAIT_S,
                         help="After an MCU failure, how long the board's USB ID may take to reappear before it is "
                              "quarantined (alert; no more trials until it is back).")
+    parser.add_argument("--rp2040-bench-timeout-s", type=float, default=hb.BENCH_TIMEOUT_S["RP2040"],
+                        help="Kill an RP2040 bench run (compile + upload + runs) after this long -> "
+                             "error/device_timeout. Keep it under the host's measurement_timeout_s.")
+    parser.add_argument("--esp32-bench-timeout-s", type=float, default=hb.BENCH_TIMEOUT_S["ESP32-S3"],
+                        help="The same for the ESP32-S3 (each internal-SRAM / PSRAM attempt).")
+    parser.add_argument("--datasheet-power", action="store_true",
+                        help="Energy from the datasheet power ranges (board_power.yaml) for every board. "
+                             "Default: ESP32-S3 from the INA228 measurements (board_power_measured.yaml), "
+                             "RP2040 and Pi4 from the datasheet.")
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
     parser.add_argument("--pi-attempts", type=int, default=4, help="SSH attempts per Pi request before connection_error.")
@@ -485,9 +557,10 @@ def main(argv=None) -> int:
     protocol = nas_protocol.load_protocol(args.protocol)
     workdir = args.workdir or DEFAULT_WORK_ROOT / args.run_dir.resolve().name
     worker = Worker(args.run_dir, protocol, build_backends(args), workdir, runs=args.runs, warmup=args.warmup,
-                    report_peak_ram=args.report_peak_ram, recover_wait_s=args.recover_wait_s)
-    LOG.info("worker: run_dir=%s protocol=%s workdir=%s backends=%s", args.run_dir, protocol.LOADED_FROM, workdir,
-             sorted(worker.backends))
+                    report_peak_ram=args.report_peak_ram, recover_wait_s=args.recover_wait_s,
+                    power_sources={p: "datasheet" for p in PLATFORMS} if args.datasheet_power else None)
+    LOG.info("worker: run_dir=%s protocol=%s workdir=%s backends=%s power=%s", args.run_dir, protocol.LOADED_FROM,
+             workdir, sorted(worker.backends), worker.power_sources)
     worker.run(args.poll_s, args.idle_exit_s, args.max_measurements)
     return 0
 

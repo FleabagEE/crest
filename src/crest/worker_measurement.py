@@ -38,6 +38,8 @@ from crest import worker_energy as we
 
 # Reason tokens from HIL_write.md (Ping-Hung's worker spec, crest_integration 22e7eaa).
 LATENCY_LIMIT = "latency_limit"
+# Decimals of the latency columns written to report.csv (1 us).
+LATENCY_DECIMALS = 3
 ENERGY_LIMIT = "energy_limit"
 MISSING_FRONTEND_LATENCY = "missing_frontend_latency"
 MISSING_ENERGY = "missing_energy"
@@ -107,7 +109,7 @@ def latency_and_energy_fields(
     fields: Dict[str, Any] = {
         "measurement_status": "error",
         "logmel_latency_ms": "",
-        "inference_latency_ms": t * 1e3,
+        "inference_latency_ms": round(t * 1e3, LATENCY_DECIMALS),
         "latency_ms": "",
         "energy_mj": "",
         "energy_source": "",
@@ -122,8 +124,14 @@ def latency_and_energy_fields(
         return fields
     latency_ms = (logmel_s + t) * 1e3
     limit_ms = 1000.0 * float(S_s)
-    fields.update(logmel_latency_ms=logmel_s * 1e3, latency_ms=latency_ms)
-    fields["details"] = {"latency_limit_ms": limit_ms}
+    # Written rounded (no float noise such as 289.30400000000003); latency_ms is the sum of
+    # the two written parts, so the host's frontend + inference == latency check holds exactly.
+    # The limit check and the energy use the unrounded values (kept in details).
+    logmel_ms = round(logmel_s * 1e3, LATENCY_DECIMALS)
+    fields.update(logmel_latency_ms=logmel_ms,
+                  latency_ms=round(logmel_ms + fields["inference_latency_ms"], LATENCY_DECIMALS))
+    fields["details"] = {"latency_limit_ms": limit_ms, "latency_ms_unrounded": latency_ms,
+                         "inference_ms_unrounded": t * 1e3, "logmel_ms_unrounded": logmel_s * 1e3}
     if latency_ms > limit_ms:
         fields.update(measurement_status="infeasible", measurement_failure_reason=LATENCY_LIMIT)
         fields["details"]["reason"] = f"latency {latency_ms:.3f} ms > {limit_ms:g} ms"

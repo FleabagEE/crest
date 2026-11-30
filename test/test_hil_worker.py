@@ -124,12 +124,12 @@ class WorkerMockTests(unittest.TestCase):
 
     def test_scenarios_in_one_run(self):
         """Six trials in one run folder, in the host's order, each finalized before the next."""
-        # 1. valid (ESP32-S3: 64.7 ms log-mel + 30 ms)
+        # 1. valid (ESP32-S3: 64.7 ms log-mel + 30 ms); measured ESP32 power by default, S = L -> "measured"
         self.script["trial:1"] = {"inference_ms": 30.0}
         self.host.publish(1, "ESP32-S3", sample_trial=2)
         self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
         r = self.row(1)
-        self.assertEqual((r["measurement_status"], r["RAM_pass"], r["energy_source"]), ("valid", "1", "estimated"))
+        self.assertEqual((r["measurement_status"], r["RAM_pass"], r["energy_source"]), ("valid", "1", "measured"))
         self.assertAlmostEqual(float(r["latency_ms"]), float(r["logmel_latency_ms"]) + 30.0, places=6)
         self.assertGreater(float(r["energy_mj"]), 0)
         self.assertTrue(self.p.feasible(r, yaml.safe_load((self.host.folder / "config.txt").read_text())["settings"]))
@@ -287,7 +287,8 @@ class WorkerMockTests(unittest.TestCase):
         self.assertIn("not timed per trial", method["frontend_latency"]["method"])
         self.assertIn("boards.esp32s3.threads_1", method["frontend_latency"]["method"])
         self.assertTrue(method["frontend_latency"]["source"])
-        self.assertIn("estimated", method["energy_method"])
+        self.assertEqual(method["power_source"], "measured")
+        self.assertIn("board_power_measured.yaml", method["energy_method"])
 
     def test_peak_ram_is_blank_by_default_and_journaled(self):
         """peak_ram_bytes stays blank unless enabled; the measured value is always in the journal."""
@@ -406,7 +407,8 @@ class McuClassificationTests(unittest.TestCase):
                  "invoke_failed": ("error", "inference_error"), "timeout_no_telemetry": ("error", "device_timeout"),
                  "flash_overflow": ("infeasible", "flash_limit"), "ram_overflow": ("infeasible", "ram_limit"),
                  "serial_disconnected": ("error", "connection_error"), "no_results_file": ("error", "deployment_error"),
-                 "watchdog_reset": ("error", "inference_error"), "panic_reset": ("error", "inference_error")}
+                 "watchdog_reset": ("error", "inference_error"), "panic_reset": ("error", "inference_error"),
+                 "bench_timeout": ("error", "device_timeout")}
         for bench_reason, want in cases.items():
             result, _ = self.run_with("RP2040", [{"status": "infeasible", "reason": bench_reason}] * 40)
             self.assertEqual((result.status, result.reason), want, bench_reason)
@@ -688,6 +690,242 @@ class OperatorSetTests(unittest.TestCase):
         for n in (1, 2, 3):
             ops = hb.model_ops(SAMPLE / f"trial_00{n}_dummy.tflite")
             self.assertTrue(ops <= hb.ESP32_OPS and ops <= hb.RP2040_OPS, ops)
+
+
+def _alive(pid):
+    """True if ``pid`` exists and is not a zombie."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+def _wait_for(predicate, timeout_s=10.0):
+    import time
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+@unittest.skipUnless(Path("/proc").is_dir(), "needs /proc")
+class BenchProcessTests(unittest.TestCase):
+    """Bench timeout (process group killed) and leftover-bench / busy-port detection."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.procs = []
+
+    def tearDown(self):
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        self.tmp.cleanup()
+
+    def spawn(self, *args):
+        import subprocess
+        import sys
+        proc = subprocess.Popen([sys.executable, *args])
+        self.procs.append(proc)
+        return proc
+
+    def test_exit_code_is_returned(self):
+        import sys
+        self.assertEqual(hb.run_in_group([sys.executable, "-c", "raise SystemExit(3)"], 30), 3)
+
+    def test_timeout_kills_the_whole_group(self):
+        """The bench and its children (arduino-cli, esptool) all die on timeout."""
+        import sys
+        import time
+        pid_file = self.dir / "child.pid"
+        script = ("import subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', 'import time; "
+                  f"time.sleep(60)']); open({str(pid_file)!r}, 'w').write(str(c.pid)); time.sleep(60)")
+        started = time.monotonic()
+        self.assertIsNone(hb.run_in_group([sys.executable, "-c", script], 2.0))
+        self.assertLess(time.monotonic() - started, 20)
+        child = int(pid_file.read_text())
+        self.assertTrue(_wait_for(lambda: not _alive(child)), "grandchild survived the timeout")
+
+    def test_interrupt_kills_the_group_and_propagates(self):
+        """Ctrl+C no longer reaches the bench's own group, so the worker must kill it."""
+        import subprocess
+        import sys
+        from unittest import mock
+        started = []
+        real = subprocess.Popen
+
+        class Interrupted(real):
+            def wait(self, timeout=None):
+                if not started:
+                    started.append(self.pid)
+                    raise KeyboardInterrupt
+                return super().wait(timeout)
+
+        with mock.patch.object(hb.subprocess, "Popen", Interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                hb.run_in_group([sys.executable, "-c", "import time; time.sleep(60)"], 30)
+        self.assertTrue(_wait_for(lambda: not _alive(started[0])))
+
+    def test_bench_runs_in_its_own_session(self):
+        import os
+        import sys
+        out = self.dir / "sid"
+        code = hb.run_in_group([sys.executable, "-c", f"import os; open({str(out)!r}, 'w').write(str(os.getsid(0)))"], 30)
+        self.assertEqual(code, 0)
+        self.assertNotEqual(int(out.read_text()), os.getsid(0))
+
+    def test_attempt_timeout_is_reported(self):
+        """McuBackend._attempt: a killed bench -> bench_timeout with the board's limit."""
+        from unittest import mock
+        backend = hb.McuBackend("ESP32-S3", port="/dev/null", build_cache=None, bench_timeout_s=7)
+        self.assertEqual(hb.McuBackend("RP2040", build_cache=None).bench_timeout_s, hb.BENCH_TIMEOUT_S["RP2040"])
+        seen = {}
+        def fake(cmd, timeout_s, **kwargs):
+            seen["timeout_s"] = timeout_s
+            return None
+        with mock.patch.object(hb, "run_in_group", fake):
+            result = backend._attempt(self.dir, {"window": 98, "channels": 64, "total_macs": 1_000_000}, 64,
+                                      "internal_sram", 10, 3, "/dev/null", self.dir)
+        self.assertEqual(seen["timeout_s"], 7)
+        self.assertEqual((result["status"], result["reason"], result["timeout_s"]), ("error", "bench_timeout", 7))
+
+    def test_port_holders_and_leftover_benches(self):
+        port = self.dir / "ttyACM9"
+        port.write_text("")
+        ready = self.dir / "ready"
+        holder = self.spawn("-c", f"import time; f = open({str(port)!r}); open({str(ready)!r}, 'w'); time.sleep(60)")
+        self.assertTrue(_wait_for(ready.exists))
+        with port.open():  # the worker's own handle is not "busy"
+            pids = [h["pid"] for h in hb.port_holders(str(port))]
+        self.assertEqual(pids, [holder.pid])
+        bench = self.spawn("-c", "import time; time.sleep(60)", str(hb.BENCH_SCRIPT), "--board", "xiao_esp32s3",
+                           "--port", "/dev/ttyACM7")
+        self.assertTrue(_wait_for(lambda: hb.leftover_benches("xiao_esp32s3")))
+        self.assertEqual([b["pid"] for b in hb.leftover_benches("xiao_esp32s3")], [bench.pid])
+        self.assertEqual([b["pid"] for b in hb.leftover_benches("rp2040", "/dev/ttyACM7")], [bench.pid])  # same port
+        self.assertEqual(hb.leftover_benches("rp2040", "/dev/ttyACM0"), [])
+
+    def test_mcu_backend_busy_until_the_port_is_free(self):
+        port = self.dir / "ttyACM8"
+        port.write_text("")
+        ready = self.dir / "ready"
+        backend = hb.McuBackend("ESP32-S3", port=str(port), build_cache=None)
+        self.assertIsNone(backend.busy())
+        holder = self.spawn("-c", f"import time; f = open({str(port)!r}); open({str(ready)!r}, 'w'); time.sleep(60)")
+        self.assertTrue(_wait_for(ready.exists))
+        info = backend.busy()
+        self.assertEqual([h["pid"] for h in info["port_holders"]], [holder.pid])
+        holder.kill()
+        holder.wait()
+        self.assertIsNone(backend.busy())
+
+
+class BusyMock(hb.MockBackend):
+    """A mock board that can be marked as held by another process."""
+
+    busy_info = None
+
+    def busy(self):
+        return self.busy_info
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (crest_integration checkout with deployment/sample_64)")
+class WorkerRobustnessTests(unittest.TestCase):
+    """Busy boards are skipped without writing a result; stray temp files; power source."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = nas_protocol.load_protocol(NAS_REPO / "nas" / "protocol.py")
+        self.host = Host(Path(self.tmp.name) / "run", self.p)
+        self.script = {"default": {"inference_ms": 30.0}}
+        self.mock = BusyMock(self.script)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def worker(self, **kwargs):
+        return hw.Worker(self.host.folder, self.p, {p: self.mock for p in hw.PLATFORMS}, Path(self.tmp.name) / "work",
+                         board_present=lambda platform: True, recover_wait_s=0.1, recover_poll_s=0.05, **kwargs)
+
+    def events(self, worker):
+        return [json.loads(l)["event"] for l in worker.journal.read_text().splitlines()]
+
+    def test_busy_board_is_not_dispatched_and_the_row_stays_pending(self):
+        worker = self.worker()
+        self.mock.busy_info = {"platform": "ESP32-S3", "port": "/dev/ttyACM0",
+                               "leftover_benches": [{"pid": 4242, "cmdline": "run_rp2040_latency_bench.py"}],
+                               "port_holders": [{"pid": 4242, "cmdline": "run_rp2040_latency_bench.py"}]}
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        with self.assertLogs("crest.hil_worker", level="WARNING") as logs:
+            self.assertIsNone(worker.poll_once())
+        self.assertTrue(any("busy" in line and "4242" in line for line in logs.output))
+        self.assertIsNone(worker.poll_once())
+        self.assertEqual(self.mock.calls, [])
+        r = self.host.rows()[0]
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("pending", ""))
+        self.assertEqual(self.events(worker).count("board_busy"), 1)  # warned once per change
+        self.mock.busy_info = None  # the leftover bench exited
+        self.assertEqual(worker.poll_once().outcome, WRITTEN)
+        self.assertEqual(self.host.rows()[0]["measurement_status"], "valid")
+        self.assertIn("board_free", self.events(worker))
+
+    def test_startup_warns_about_busy_boards_and_stray_tmp_files(self):
+        stray = self.host.folder / "tmpab12cd"
+        stray.write_bytes(b"partial")
+        self.mock.busy_info = {"platform": "x", "port": "/dev/ttyACM0", "leftover_benches": [], "port_holders": []}
+        worker = self.worker()
+        with self.assertLogs("crest.hil_worker", level="WARNING") as logs:
+            found = worker.startup_checks()
+        self.assertEqual(found["stray_tmp_files"], ["tmpab12cd"])
+        self.assertEqual(sorted(found["busy"]), sorted(hw.PLATFORMS))
+        self.assertTrue(stray.exists())  # warned, not deleted
+        self.assertTrue(any("stray temp file" in line for line in logs.output))
+        self.assertIn("stray_tmp_files", self.events(worker))
+
+    def test_clean_startup_is_silent(self):
+        worker = self.worker()
+        self.assertEqual(worker.startup_checks(), {})
+
+    def energy_row(self, platform, **kwargs):
+        worker = self.worker(**kwargs)
+        self.host.publish(1, platform, sample_trial=2)
+        worker.poll_once()
+        return self.host.rows()[0], worker
+
+    def test_esp32_energy_uses_measured_power_by_default(self):
+        from crest import worker_energy as we
+        r, worker = self.energy_row("ESP32-S3")
+        want = we.energy_per_window_mj("ESP32-S3", 0.030, 1.0, 1.0, mel_bins=64, power_source="measured")
+        self.assertEqual(r["energy_source"], "measured")
+        self.assertAlmostEqual(float(r["energy_mj"]), want.energy_mj, places=9)
+        self.assertEqual(worker.power_sources["ESP32-S3"], "measured")
+
+    def test_datasheet_power_can_be_selected(self):
+        from crest import worker_energy as we
+        r, _ = self.energy_row("ESP32-S3", power_sources={p: "datasheet" for p in hw.PLATFORMS})
+        want = we.energy_per_window_mj("ESP32-S3", 0.030, 1.0, 1.0, mel_bins=64)
+        self.assertEqual(r["energy_source"], "estimated")
+        self.assertAlmostEqual(float(r["energy_mj"]), want.energy_mj, places=9)
+
+    def test_other_boards_stay_on_the_datasheet(self):
+        r, _ = self.energy_row("RP2040")
+        self.assertEqual(r["energy_source"], "estimated")
+
+    def test_cli_power_and_timeout_options(self):
+        args = hw.parse_args(["run"])
+        self.assertFalse(args.datasheet_power)
+        self.assertEqual((args.rp2040_bench_timeout_s, args.esp32_bench_timeout_s),
+                         (hb.BENCH_TIMEOUT_S["RP2040"], hb.BENCH_TIMEOUT_S["ESP32-S3"]))
+        self.assertLess(max(hb.BENCH_TIMEOUT_S.values()), 120)
+        args = hw.parse_args(["run", "--datasheet-power", "--esp32-bench-timeout-s", "45"])
+        backends = hw.build_backends(args)
+        self.assertEqual(backends["ESP32-S3"].bench_timeout_s, 45)
+        self.assertTrue(args.datasheet_power)
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ results). Other studies are skipped and logged once (`not_hil_study`).
    Default: 10 timed runs after 3 warm-up runs, median.
 4. Fills `logmel_latency_ms` (whole-window time from
    `../energy/preprocessing.yaml`), `inference_latency_ms`, `latency_ms` and
-   `energy_mj` (streaming design, `estimated`) through
+   `energy_mj` (streaming design; power per board, see "Energy power source") through
    [`crest.worker_measurement`](../../src/crest/worker_measurement.py). A
    trial passes only if `latency_ms <= 1000 * S_s`; otherwise it is
    `infeasible` / `latency_limit` with the latency fields still filled.
@@ -257,7 +257,18 @@ Every `measure_done` journal entry has `details.method`:
 - how the front-end latency was obtained: the **per-board log-mel table**
   (`preprocessing.yaml`, the exact entry and its measurement note), **not timed
   per trial**, because the front end doesn't depend on the model;
-- the energy method (estimated streaming mode model, datasheet power, midpoint).
+- the energy method and `power_source` (streaming mode model, midpoint; see below).
+
+## Energy power source
+
+| Board | Default power | `energy_source` |
+|---|---|---|
+| ESP32-S3 | INA228 measurements (`../energy/board_power_measured.yaml` `P_active` / `P_listen` blocks: 440.4 / 302.7 mW at USB VBUS, 2026-11-29) | `measured` when S = L; `estimated` when S > L (P_sleep stays on the datasheet) |
+| RP2040, Pi4 | datasheet ranges (`../energy/board_power.yaml`) | `estimated` |
+
+`energy_source` is `measured` only when every power value the window uses was
+measured (`crest.worker_energy._uses_only_measured`). `--datasheet-power`
+selects the datasheet ranges for every board (the earlier behaviour).
 
 ## Board hangs: watchdog and recovery check
 
@@ -277,6 +288,27 @@ Every `measure_done` journal entry has `details.method`:
   `connection_error`.
 - **Arena retries** use TFLM's `missing: N`: next arena = current + N + 4 KiB,
   moving to PSRAM once that exceeds 232 KiB on the ESP32-S3.
+- **Bench timeout:** each bench run (compile + upload + warm-up + timed runs)
+  runs in its own process group and is killed as a group after
+  `--esp32-bench-timeout-s` (90 s) or `--rp2040-bench-timeout-s` (100 s) ->
+  `error` / `device_timeout` (journal `bench_reason=bench_timeout`). Both stay
+  under the host's `measurement_timeout_s` (120 s in the sample config). Warm
+  attempts took 18-65 s (ESP32-S3) and ~30 s (RP2040); a **cold RP2040 compile
+  took 316 s**, so warm the build cache first (`crest.hil_warm_cache`) or raise
+  the limit. An ESP32-S3 trial that falls back to PSRAM runs two attempts, each
+  with its own limit. Ctrl+C kills the bench group too.
+- **Leftover benches / busy port:** a `kill -9` of the worker cannot kill the
+  bench's group, so at startup and before every dispatch the worker looks for
+  latency-bench processes for the board (`/proc/*/cmdline`) and other processes
+  holding its serial port (`/proc/*/fd`). If any exist it logs a `WARNING`
+  (journal `board_busy`, then `board_free`), does **not** dispatch and writes
+  nothing: the row stays `pending` (the host's own timeout applies), so a
+  busy port is never recorded as the model's `deployment_error`. Nothing is
+  killed automatically.
+- **Stray temp files:** at startup the worker warns about `tmp*` files in the
+  run folder (left when a write was killed between `nas/protocol.py`'s temp
+  write and its rename). They are listed in the journal (`stray_tmp_files`) and
+  never deleted by the worker.
 - **Recovery check (guard 2):** after an MCU `device_timeout`,
   `inference_error`, `connection_error` or `deployment_error`, the worker waits
   up to `--recover-wait-s` (30 s) for the board's USB ID to reappear. If it
