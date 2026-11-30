@@ -33,16 +33,19 @@ The model gives P_listen_eff = P_listen + duty·(P_active − P_listen), with du
 - Measured (listen_logmel): **310.19 mW**.
 
 The model is +0.34% high on the total. On the log-mel increment it is +14% high (8.60 vs 7.54 mW). That is conservative
-and small against the total. Not verified: the firmware's `frames` / `frame_rate_hz` END line was not read during the
-measurement. The re-flash to read it failed because the board was by then in light-sleep firmware.
+and small against the total. Frame rate confirmed afterwards from the firmware's END line (re-flash, 17:03):
+`frames=6006 elapsed_ms=60001 frame_rate_hz=100 mic_rate_hz=16016 mic_peak=142`, i.e. one frame per 10 ms hop.
 
-## Light sleep: suspect, not used
+## Light sleep: suspect, not used; stays on the datasheet
+
+Not re-measured, deliberately: our specs use S = L, where the streaming model never sleeps, so P_sleep does not
+enter the energy. The YAML block says so. The one reading is kept for the record:
 
 The reading was 167.8 mW / 33 mA at VBUS, about 7× the datasheet upper bound (25 mW), with a large spread. The board stayed
 USB-enumerated, and no serial END line arrived in 140 s. Afterwards esptool could not reset it ("Timer expired" on RTS).
 Wakes are therefore unconfirmed. A likely cause is that the USB-Serial/JTAG and PHY stay powered while a host is attached,
 plus board overhead (unverified). `P_sleep` is marked `measured: false`, so the estimator keeps board_power.yaml's
-datasheet range. To redo it: power the board without D+/D− (VBUS and GND only), so it is not enumerated.
+datasheet range. If a spec ever uses S > L: power the board without D+/D− (VBUS and GND only), so it is not enumerated, and re-measure.
 
 ## Pi 4
 
@@ -84,3 +87,9 @@ for pair in esp32s3_inference:inference esp32s3_listen:listen esp32s3_idle_mic_o
 done
 echo "ALL DONE $(date +%T)"
 ```
+
+## Board left in
+
+Re-flashed to the plain latency sketch (SC_5 1s, CREST_POWER_STATE 0) after the calibration. START → 100 runs,
+32.885 ms (32.909 ms before). Recovering from the light-sleep firmware needed BOOT + RESET for the flash and
+then one more RESET: after a manual BOOT entry, esptool's USB reset leaves the chip in the ROM bootloader.

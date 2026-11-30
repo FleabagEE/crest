@@ -399,13 +399,26 @@ boards:
       samples: 8451
       windows: 3
       offset_w_subtracted: -0.000309797
-      source: 'SUSPECT, not used (measured: false, so the estimator keeps board_power.yaml''s
-        P_sleep). Light sleep (CREST_POWER_STATE 5, 1 s timer wakes) read 167 mW /
-        33 mA at USB VBUS, ~7x the datasheet upper bound, with a large spread (std
-        ~14 mW vs 0.5 mW idle). The board stayed USB-enumerated during the run and
-        no POWER_STATE_END line arrived, so the sleep / wake count could not be confirmed.
-        Likely USB-Serial/JTAG kept powered while a host is attached plus board overhead
-        (unverified). Re-measure with D+/D- disconnected (powered, not enumerated).'
+      source: 'Stays on the datasheet figure (board_power.yaml P_sleep), deliberately:
+        our specs use S = L, where the streaming model never sleeps, so P_sleep does
+        not enter the energy; not re-measured (decided 2026-11-29). The one light-sleep
+        reading (CREST_POWER_STATE 5, 1 s timer wakes) was 167.8 mW / 33 mA at USB
+        VBUS, ~7x the datasheet upper bound, with no confirmed wakes (the board stayed
+        USB-enumerated and sent no END line); kept here for the record only (measured:
+        false, so the estimator ignores it).'
+    listen_logmel_check:
+      measured_w: 0.310187
+      predicted_w: 0.311253
+      error_pct_of_total: 0.34
+      error_pct_of_increment: 14.1
+      duty: 0.0624
+      frames: 6006
+      elapsed_ms: 60001
+      frame_rate_hz: 100
+      mic_rate_hz: 16016
+      source: 'Duty-model check, not an input: P_listen + duty*(P_active - P_listen)
+        vs the measured listen_logmel state. Frame rate confirmed from the firmware''s
+        POWER_STATE_END line (2026-11-29 17:03, re-flash of esp32s3_listen_logmel).'
   rpi4:
     states:
       idle: []
