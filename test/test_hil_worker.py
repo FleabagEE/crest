@@ -565,6 +565,106 @@ class SerialReadTests(unittest.TestCase):
         self.assertTrue(any("reason=watchdog_reset" in l for l in log))
 
 
+class ReconnectResumeTests(unittest.TestCase):
+    """After a reconnect, a plain reboot (DUT READY, no reset reason) gets START once more."""
+
+    GATE = object()  # lines after this appear only once START has been (re)sent on this connection
+
+    class GatedSerial(SerialReadTests.FakeSerial):
+        def readline(self):
+            if self.script and self.script[0] is ReconnectResumeTests.GATE:
+                if not any(b"START" in w for w in self.written):
+                    return b""
+                self.script.pop(0)
+            return super().readline()
+
+    def setUp(self):
+        from unittest.mock import patch
+        from crest import hil_protocol
+        patcher = patch.object(hil_protocol, "DUT_REBOOT_GRACE_S", 0.2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_gated(self, sessions, timeout=10.0):
+        from unittest.mock import patch
+        from crest import hil_protocol
+        self.fakes = [self.GatedSerial(s) for s in sessions]
+        opened = iter(self.fakes)
+        with patch("crest.hil_protocol.serial.Serial", side_effect=lambda *a, **k: next(opened)):
+            return hil_protocol.run_dut_only(dut_port="/dev/fake", baud_rate=115200, dut_ready_timeout_s=1.0,
+                                             dut_timer_timeout_s=timeout)
+
+    RUN = "board=x model=m run={} invoke_us=30000 preprocess_us=-1 arena_used_bytes=1 status=ok"
+
+    def test_plain_reboot_resends_start_and_finishes(self):
+        import serial as pyserial
+        log = self.run_gated([
+            ["DUT READY", self.GATE, self.RUN.format(1), pyserial.SerialException("device disconnected")],
+            ["DUT READY", self.GATE, self.RUN.format(1), self.RUN.format(2), "timer output: 0.030000"],
+        ])
+        for marker in ("HIL_SERIAL_RECONNECTED", "HIL_DUT_REBOOTED", "HIL_START_RESENT"):
+            self.assertIn(marker, log)
+        self.assertEqual(log[-1], "timer output: 0.030000")
+        self.assertEqual(sum(b"START" in w for w in self.fakes[1].written), 1)  # resent once
+        self.assertFalse(any(l.startswith("HIL_RESUME_FAILED") for l in log))
+        self.assertEqual(hb.serial_recovery("\n".join(log))["outcome"], "resumed")
+        # Only the second run's lines count (the bench slices after the marker).
+        bench = hb._load(hb.BENCH_SCRIPT, "crest_run_rp2040_latency_bench")
+        kept = bench.lines_after_resend(log)
+        self.assertEqual([l for l in kept if "run=" in l], [self.RUN.format(1), self.RUN.format(2)])
+        self.assertEqual(bench.lines_after_resend(["a", "b"]), ["a", "b"])
+
+    def test_second_reboot_ends_at_once(self):
+        import serial as pyserial
+        import time
+        started = time.monotonic()
+        log = self.run_gated([
+            ["DUT READY", pyserial.SerialException("device disconnected")],
+            ["DUT READY", self.GATE, "DUT READY"],
+        ], timeout=60)
+        self.assertLess(time.monotonic() - started, 5)  # not the 60 s timer deadline
+        self.assertIn("HIL_RESUME_FAILED reason=rebooted_again", log)
+        self.assertEqual(hb.serial_recovery("\n".join(log)), {"disconnects": 1, "rebooted": True, "start_resent": True,
+                                                              "outcome": "resume_failed", "reason": "rebooted_again"})
+
+    def test_second_disconnect_ends_at_once_without_another_reconnect(self):
+        import serial as pyserial
+        import time
+        started = time.monotonic()
+        log = self.run_gated([
+            ["DUT READY", pyserial.SerialException("device disconnected")],
+            ["DUT READY", self.GATE, pyserial.SerialException("device disconnected")],
+        ], timeout=60)  # a third open would raise StopIteration
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIn("HIL_RESUME_FAILED reason=disconnected_again", log)
+        self.assertEqual(sum(1 for l in log if l.startswith("HIL_SERIAL_DISCONNECT")), 2)
+
+    def test_watchdog_reboot_is_not_restarted(self):
+        """READY followed by the reset reason stays a terminal failure (inference_error), no resend."""
+        import serial as pyserial
+        log = self.run_gated([
+            ["DUT READY", pyserial.SerialException("device disconnected")],
+            ["DUT READY", "board=x model=m run=0 invoke_us=-1 status=infeasible reason=watchdog_reset"],
+        ])
+        self.assertNotIn("HIL_START_RESENT", log)
+        self.assertEqual(sum(b"START" in w for w in self.fakes[1].written), 0)
+        self.assertTrue(any("reason=watchdog_reset" in l for l in log))
+
+    def test_reconnect_without_reboot_keeps_reading(self):
+        import serial as pyserial
+        log = self.run_gated([
+            ["DUT READY", pyserial.SerialException("device disconnected")],
+            [self.RUN.format(1), "timer output: 0.030000"],
+        ])
+        self.assertNotIn("HIL_START_RESENT", log)
+        self.assertEqual(hb.serial_recovery("\n".join(log))["outcome"], "reconnected")
+
+    def test_no_disconnect_no_recovery_record(self):
+        self.assertIsNone(hb.serial_recovery("DUT READY\ntimer output: 0.03"))
+        self.assertEqual(hb.serial_recovery("HIL_SERIAL_DISCONNECT: x\nHIL_SERIAL_RECONNECT_FAILED")["outcome"],
+                         "reconnect_failed")
+
+
 class FakePiBench:
     """Stands in for run_rpi4_latency_bench: scripted session checks and bench results."""
 
@@ -926,6 +1026,124 @@ class WorkerRobustnessTests(unittest.TestCase):
         backends = hw.build_backends(args)
         self.assertEqual(backends["ESP32-S3"].bench_timeout_s, 45)
         self.assertTrue(args.datasheet_power)
+
+
+class RecoveryMock(hb.MockBackend):
+    """Returns a scripted BoardResult (with the bench's serial_recovery record)."""
+
+    result = None
+
+    def measure(self, trial, runs, warmup):
+        self.calls.append(trial)
+        return self.result
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (crest_integration checkout with deployment/sample_64)")
+class SerialRecoveryJournalTests(unittest.TestCase):
+    """The worker journals what the bench did after a mid-measurement drop."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = nas_protocol.load_protocol(NAS_REPO / "nas" / "protocol.py")
+        self.host = Host(Path(self.tmp.name) / "run", self.p)
+        self.mock = RecoveryMock({})
+        self.worker = hw.Worker(self.host.folder, self.p, {p: self.mock for p in hw.PLATFORMS},
+                                Path(self.tmp.name) / "work", board_present=lambda platform: True,
+                                recover_wait_s=0.1, recover_poll_s=0.05)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def events(self):
+        return [json.loads(l) for l in self.worker.journal.read_text().splitlines()]
+
+    def test_resumed_measurement_is_valid_and_journaled(self):
+        recovery = {"disconnects": 1, "rebooted": True, "start_resent": True, "outcome": "resumed"}
+        self.mock.result = hb.BoardResult("ok", ram_pass=True, inference_s=0.03, samples_us=[30000.0] * 10,
+                                          details={"serial_recovery": recovery})
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.assertEqual(self.worker.poll_once().outcome, WRITTEN)
+        self.assertEqual(self.host.rows()[0]["measurement_status"], "valid")
+        event = next(e for e in self.events() if e["event"] == "dut_resumed_after_reboot")
+        self.assertEqual((event["trial"], event["status"], event["recovery"]), ("1", "ok", recovery))
+
+    def test_failed_resume_is_connection_error_and_journaled(self):
+        recovery = {"disconnects": 2, "rebooted": True, "start_resent": True, "outcome": "resume_failed",
+                    "reason": "disconnected_again"}
+        self.mock.result = hb.BoardResult("error", "connection_error", details={"serial_recovery": recovery})
+        self.host.publish(1, "ESP32-S3", sample_trial=2)
+        self.worker.poll_once()
+        r = self.host.rows()[0]
+        self.assertEqual((r["measurement_status"], r["measurement_failure_reason"]), ("error", "connection_error"))
+        names = [e["event"] for e in self.events()]
+        self.assertIn("dut_resume_failed", names)
+        self.assertLess(names.index("dut_resume_failed"), names.index("measure_done"))
+
+
+ESP32_DRAM_OVERFLOW_LOG = (
+    # Real linker output from analysis_scripts/hil_worker/results/esp32-t4a-1 (2026-11-30, 700 timed runs +
+    # 232 KiB internal arena); only the toolchain path prefix is shortened.
+    "<esp-x32>/bin/../lib/gcc/xtensa-esp-elf/14.2.0/../../../../xtensa-esp-elf/bin/ld: DRAM segment data does not fit.\n"
+    "<esp-x32>/bin/../lib/gcc/xtensa-esp-elf/14.2.0/../../../../xtensa-esp-elf/bin/ld: DRAM segment data does not fit.\n"
+    "<esp-x32>/bin/../lib/gcc/xtensa-esp-elf/14.2.0/../../../../xtensa-esp-elf/bin/ld: "
+    "region `dram0_0_seg' overflowed by 1592 bytes\n"
+    "collect2: error: ld returned 1 exit status\n"
+    "Error during build: exit status 1\n"
+)
+
+
+class LinkerOverflowTests(unittest.TestCase):
+    """ESP32 (and any) "region ... overflowed by N bytes" -> RAM or flash overflow with N."""
+
+    def test_real_esp32_dram_overflow(self):
+        from crest.microcontrollers import arduino_base as ab
+        self.assertEqual(ab._classify_compile_failure(ESP32_DRAM_OVERFLOW_LOG), "ram")
+        self.assertEqual(ab.overflow_amount(ESP32_DRAM_OVERFLOW_LOG, "ram"), (1592, "dram0_0_seg"))
+        self.assertEqual(ab.overflow_amount(ESP32_DRAM_OVERFLOW_LOG, "flash"), (None, None))
+
+    def test_region_kinds(self):
+        from crest.microcontrollers import arduino_base as ab
+        cases = {"iram0_0_seg": "ram", "dram0_0_seg": "ram", "RAM": "ram", "rtc_slow_seg": "ram",
+                 "iram0_2_seg": "flash", "drom0_0_seg": "flash", "irom0_0_seg": "flash", "FLASH": "flash"}
+        for region, kind in cases.items():
+            log = f"ld: region `{region}' overflowed by 12 bytes\n"
+            self.assertEqual(ab._classify_compile_failure(log), kind, region)
+            self.assertEqual(ab.overflow_amount(log, kind), (12, region), region)
+        both = "ld: region `iram0_0_seg' overflowed by 8 bytes\nld: region `dram0_0_seg' overflowed by 4 bytes\n"
+        self.assertEqual(ab.overflow_amount(both, "ram"), (12, "iram0_0_seg,dram0_0_seg"))
+        self.assertIsNone(ab._classify_compile_failure("Sketch uses 1000 bytes (1%) of program storage space."))
+
+    def test_bench_summary_round_trip(self):
+        bench = hb._load(hb.BENCH_SCRIPT, "crest_run_rp2040_latency_bench")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.txt"
+            path.write_text("# summary:\n#   status=infeasible reason=ram_overflow overflow_bytes=1592 "
+                            "overflow_region=dram0_0_seg\n#\n# raw lines:\n")
+            parsed = bench.parse_results_file(path)
+        self.assertEqual((parsed["reason"], parsed["overflow_bytes"], parsed["overflow_region"]),
+                         ("ram_overflow", 1592, "dram0_0_seg"))
+
+
+@unittest.skipUnless(HAVE_NAS, "needs CREST_NAS_REPO (sample models)")
+class LinkerOverflowHandlingTests(unittest.TestCase):
+    """A linker RAM overflow goes through the same handling as the RP2040's, with N in the journal details."""
+
+    run_with = McuClassificationTests.run_with
+
+    OVERFLOW = {"status": "infeasible", "reason": "ram_overflow", "overflow_bytes": 1592,
+                "overflow_region": "dram0_0_seg"}
+
+    def test_rp2040_linker_overflow_is_ram_limit_with_bytes(self):
+        result, _ = self.run_with("RP2040", [dict(self.OVERFLOW, overflow_region="RAM")])
+        self.assertEqual((result.status, result.reason, result.ram_pass), ("infeasible", "ram_limit", False))
+        self.assertEqual(result.details["linker_overflow"], {"bytes": 1592, "region": "RAM"})
+
+    def test_esp32_internal_overflow_falls_back_to_psram_then_ram_limit(self):
+        result, seen = self.run_with("ESP32-S3", lambda memory: dict(self.OVERFLOW))
+        self.assertEqual([m for _, m in seen], ["internal_sram", "psram"])  # same policy as arena_too_small
+        self.assertEqual((result.status, result.reason, result.ram_pass), ("infeasible", "ram_limit", False))
+        self.assertEqual(result.details["linker_overflow"], {"bytes": 1592, "region": "dram0_0_seg"})
+        self.assertEqual(result.details["attempts"][0]["overflow_bytes"], 1592)
 
 
 if __name__ == "__main__":

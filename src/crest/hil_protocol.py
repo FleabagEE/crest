@@ -35,6 +35,14 @@ TIMER_PREFIX = "timer output:"
 DUT_TERMINAL_MARKERS = ("status=infeasible",)
 # How long to wait for a DUT's serial port to reappear after it dropped.
 DUT_RECONNECT_S = 20.0
+# After a reconnect: how long to keep reading after a DUT READY line for the sketch's
+# reset-reason line (status=infeasible reason=watchdog_reset / panic_reset), which it
+# prints right after READY. Without one, the board simply rebooted (power loss, replug).
+DUT_REBOOT_GRACE_S = 1.5
+# Serial-log markers of the reconnect path (read back by the bench and the worker).
+HIL_DUT_REBOOTED = "HIL_DUT_REBOOTED"
+HIL_START_RESENT = "HIL_START_RESENT"
+HIL_RESUME_FAILED = "HIL_RESUME_FAILED"
 
 
 @dataclass
@@ -545,9 +553,13 @@ def run_dut_only(
             dut_log.append(f"HIL_SERIAL_DISCONNECT: {exc}")
             logger.warning("hil_protocol: DUT serial dropped (%s); waiting for it to come back", exc)
     # The DUT disconnected mid-measurement (e.g. a watchdog or crash reset that
-    # re-enumerates USB). Reopen it and keep reading until the same deadline,
-    # so a reboot reason it reports (status=infeasible reason=watchdog_reset)
-    # is still captured.
+    # re-enumerates USB, or a replug). Reopen it and keep reading until the same
+    # deadline, so a reboot reason it reports (status=infeasible
+    # reason=watchdog_reset) is still captured. If it shows a plain DUT READY
+    # instead, it rebooted without a fault (firmware and model are still
+    # flashed): send START once more and measure again. A second reboot or
+    # disconnect ends the attempt at once (HIL_RESUME_FAILED).
+    resent = False
     while time.monotonic() < deadline:
         reopened = _reopen_serial(dut_port, baud_rate, min(DUT_RECONNECT_S, max(0.0, deadline - time.monotonic())))
         if reopened is None:
@@ -556,18 +568,62 @@ def run_dut_only(
         dut_log.append("HIL_SERIAL_RECONNECTED")
         with reopened as dut:
             try:
-                _read_until_prefix(
-                    dut,
-                    TIMER_PREFIX,
-                    max(0.1, deadline - time.monotonic()),
-                    dut_log,
-                    stage="DUT timer output (after reconnect)",
-                    stop_markers=DUT_TERMINAL_MARKERS,
-                )
+                outcome = _read_after_reconnect(dut, deadline, dut_log)
+                if outcome == "ready" and not resent:
+                    dut_log.append(HIL_DUT_REBOOTED)
+                    _flush_input(dut)  # drop any queued READY lines before restarting
+                    logger.warning("hil_protocol: DUT rebooted after reconnect; sending START once more")
+                    _send_line(dut, CMD_START)
+                    dut_log.append(HIL_START_RESENT)
+                    resent = True
+                    outcome = _read_after_reconnect(dut, deadline, dut_log)
+                if outcome == "ready":
+                    dut_log.append(f"{HIL_RESUME_FAILED} reason=rebooted_again")
+                    logger.warning("hil_protocol: DUT rebooted again after START was resent; giving up")
                 break
             except serial.SerialException as exc:
                 dut_log.append(f"HIL_SERIAL_DISCONNECT: {exc}")
+                if resent:
+                    dut_log.append(f"{HIL_RESUME_FAILED} reason=disconnected_again")
+                    logger.warning("hil_protocol: DUT dropped again after START was resent; giving up")
+                    break
     return dut_log
+
+
+def _read_after_reconnect(dut: serial.Serial, deadline: float, log: List[str]) -> str:
+    """Read until the timer line, a terminal line or a fresh DUT READY; return which.
+
+    ``"timer"``: the measurement finished. ``"terminal"``: the DUT reported a
+    terminal failure (incl. a watchdog / panic reset reason printed right after
+    DUT READY). ``"ready"``: a plain reboot, waiting for START. ``"timeout"``:
+    the deadline passed. Raises :class:`serial.SerialException` on a new drop.
+    """
+    while time.monotonic() < deadline:
+        raw = dut.readline()
+        if not raw:
+            continue
+        line = _decode_line(raw)
+        if not line:
+            continue
+        log.append(line)
+        if line.lower().startswith(TIMER_PREFIX.lower()):
+            return "timer"
+        if any(marker in line for marker in DUT_TERMINAL_MARKERS):
+            return "terminal"
+        if line.strip().upper() == DUT_READY:
+            grace = min(deadline, time.monotonic() + DUT_REBOOT_GRACE_S)
+            while time.monotonic() < grace:
+                raw = dut.readline()
+                if not raw:
+                    continue
+                follow = _decode_line(raw)
+                if not follow:
+                    continue
+                log.append(follow)
+                if any(marker in follow for marker in DUT_TERMINAL_MARKERS):
+                    return "terminal"
+            return "ready"
+    return "timeout"
 
 
 def _reopen_serial(port: str, baud_rate: int, wait_s: float) -> Optional[serial.Serial]:

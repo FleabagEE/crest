@@ -286,6 +286,23 @@ selects the datasheet ranges for every board (the earlier behaviour).
   ~10 min per failed arena on the ESP32-S3). It also reopens a serial port
   that dropped mid-run; if the port never returns, the result is
   `connection_error`.
+- **Reboot after a reconnect (replug, power loss):** if the reopened board
+  shows a plain `DUT READY` (no reset-reason line within 1.5 s), it rebooted
+  without a fault and still has the firmware and model, so the bench sends
+  `START` once more and measures again; only the second run's lines count.
+  If it then reboots or drops again, the attempt ends at once (`HIL_RESUME_FAILED`)
+  as `error` / `connection_error` instead of waiting for the bench timeout.
+  A `DUT READY` followed by `reason=watchdog_reset` / `panic_reset` stays
+  `inference_error` (no resend). The journal gets `dut_resumed_after_reboot`,
+  `dut_resume_failed`, `dut_reconnect_failed` or `dut_reconnected`, and the
+  details `board.serial_recovery`.
+- **Linker overflows:** any `region ... overflowed by N bytes` line is an
+  overflow: flash-mapped regions (`FLASH`, `irom*`, `drom*`, the ESP32's
+  `iram0_2_seg`) are `flash_limit`; every other region (`RAM`, the ESP32's
+  `dram0_0_seg`, `iram0_0_seg`, ...) is a RAM overflow, handled like the
+  RP2040's (ESP32-S3: internal SRAM first, then the PSRAM arena; then
+  `infeasible` / `ram_limit`). N and the region go to the journal
+  (`board.linker_overflow`), not to report.csv.
 - **Arena retries** use TFLM's `missing: N`: next arena = current + N + 4 KiB,
   moving to PSRAM once that exceeds 232 KiB on the ESP32-S3.
 - **Bench timeout:** each bench run (compile + upload + warm-up + timed runs)

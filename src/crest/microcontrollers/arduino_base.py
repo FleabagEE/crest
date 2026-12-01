@@ -79,7 +79,14 @@ RAM_OVERFLOW_PATTERNS = [
     re.compile(r"region [`']?ram[`']?\s+overflowed", re.IGNORECASE),
     re.compile(r"region [`']?sram[`']?\s+overflowed", re.IGNORECASE),
     re.compile(r"cannot move location counter backwards", re.IGNORECASE),
+    re.compile(r"[di]ram segment data does not fit", re.IGNORECASE),  # ESP-IDF linker scripts
 ]
+# Any linker region overflow: "region `dram0_0_seg' overflowed by 1592 bytes".
+REGION_OVERFLOW_RE = re.compile(r"region [`']?([\w.]+)[`']?\s+overflowed by (\d+) bytes?", re.IGNORECASE)
+# Regions that hold code or constants in flash: ARM FLASH / rom, and on the ESP32 the
+# flash-mapped irom* / drom* segments and the flash-mapped instruction segment
+# iram0_2_seg. Every other region is RAM (RAM, SRAM, dram0_0_seg, iram0_0_seg, rtc_*, ...).
+FLASH_REGION_RE = re.compile(r"flash|rom|^iram0_2_seg$", re.IGNORECASE)
 ARENA_TOO_SMALL_PATTERNS = [
     re.compile(r"size is too small for all buffers", re.IGNORECASE),
     re.compile(r"failed\s+to\s+allocate", re.IGNORECASE),
@@ -126,6 +133,11 @@ class CompileResult:
         "flash" or "ram" when an overflow is detected.
     build_dir : Path
         Build cache directory used by the Arduino CLI.
+    overflow_bytes : Optional[int]
+        Bytes over the limit from the linker's "region ... overflowed by N
+        bytes" lines of that kind (summed over regions), if printed.
+    overflow_region : Optional[str]
+        The overflowed region name(s), comma-separated.
     """
 
     success: bool
@@ -134,6 +146,8 @@ class CompileResult:
     ram_bytes: Optional[int]
     overflow_kind: Optional[str]
     build_dir: Path
+    overflow_bytes: Optional[int] = None
+    overflow_region: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -608,10 +622,32 @@ def _classify_compile_failure(log_text: str) -> Optional[str]:
     for pattern in FLASH_OVERFLOW_PATTERNS:
         if pattern.search(normalized):
             return "flash"
+    kinds = {kind for _, _, kind in region_overflows(log_text)}
+    if "flash" in kinds:
+        return "flash"
+    if "ram" in kinds:
+        return "ram"
     for pattern in RAM_OVERFLOW_PATTERNS:
         if pattern.search(normalized):
             return "ram"
     return None
+
+
+def region_overflows(log_text: str) -> List[Tuple[str, int, str]]:
+    """``(region, bytes, "flash" | "ram")`` for each "region ... overflowed by N bytes" line (deduplicated)."""
+    found: Dict[Tuple[str, int], str] = {}
+    for match in REGION_OVERFLOW_RE.finditer(log_text):
+        region, count = match.group(1), int(match.group(2))
+        found[(region, count)] = "flash" if FLASH_REGION_RE.search(region) else "ram"
+    return [(region, count, kind) for (region, count), kind in found.items()]
+
+
+def overflow_amount(log_text: str, kind: Optional[str]) -> Tuple[Optional[int], Optional[str]]:
+    """Bytes over the limit for ``kind`` (summed over its regions) and the region name(s), if printed."""
+    regions = [(region, count) for region, count, k in region_overflows(log_text) if k == kind]
+    if not regions:
+        return None, None
+    return sum(count for _, count in regions), ",".join(region for region, _ in regions)
 
 
 def _resolve_build_dir(
@@ -745,6 +781,7 @@ def compile_sketch(
         if ram_bytes is None:
             ram_bytes = recipe_ram_bytes
     overflow_kind = _classify_compile_failure(compile_log)
+    overflow_bytes, overflow_region = overflow_amount(compile_log, overflow_kind)
     return CompileResult(
         success=compile_proc.returncode == 0,
         log=compile_log,
@@ -752,6 +789,8 @@ def compile_sketch(
         ram_bytes=ram_bytes,
         overflow_kind=overflow_kind,
         build_dir=build_dir,
+        overflow_bytes=overflow_bytes,
+        overflow_region=overflow_region,
     )
 
 

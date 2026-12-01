@@ -428,6 +428,7 @@ class Worker:
             frontend = {}
             result = hb.BoardResult("error", "deployment_error",
                                     details={"worker_reason": "worker_exception", "error": f"{type(exc).__name__}: {exc}"})
+        self._log_serial_recovery(platform, result, req)
         self._check_recovery(platform, result, req)
         power_source = self.power_sources.get(platform, "datasheet")
         fields, details = hardware_fields(result, req, time.monotonic() - started, self.report_peak_ram, power_source)
@@ -437,6 +438,17 @@ class Worker:
         self._log("measure_done", trial=req.row["trial_num"], attempt=req.row["attempt_id"], platform=platform,
                   outcome=outcome.outcome, outcome_detail=outcome.detail, fields=fields, details=details)
         return outcome
+
+    SERIAL_RECOVERY_EVENTS = {"resumed": "dut_resumed_after_reboot", "resume_failed": "dut_resume_failed",
+                              "reconnect_failed": "dut_reconnect_failed", "reconnected": "dut_reconnected"}
+
+    def _log_serial_recovery(self, platform: str, result: hb.BoardResult, req: Request) -> None:
+        """Journal what the bench did after the board dropped off USB mid-measurement."""
+        recovery = (result.details or {}).get("serial_recovery")
+        if recovery:
+            self._log(self.SERIAL_RECOVERY_EVENTS.get(recovery.get("outcome"), "dut_serial_recovery"),
+                      platform=platform, trial=req.row["trial_num"], attempt=req.row["attempt_id"],
+                      status=result.status, reason=result.reason, recovery=recovery)
 
     def _check_recovery(self, platform: str, result: hb.BoardResult, req: Request) -> None:
         """Guard 2: after an MCU failure, the board must reappear on USB, else quarantine it with an alert."""

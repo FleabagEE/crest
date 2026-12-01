@@ -266,6 +266,30 @@ def tflm_missing_bytes(result: Mapping[str, Any]) -> Optional[int]:
     return int(found[-1]) if found else None
 
 
+def serial_recovery(text: str) -> Optional[Dict[str, Any]]:
+    """What the bench's reconnect path did (hil_protocol markers in a results file), or None.
+
+    ``outcome``: ``resumed`` (the board rebooted, START was resent, the second
+    run finished), ``resume_failed`` (with ``reason``: ``rebooted_again`` or
+    ``disconnected_again``), ``reconnect_failed`` (the port never came back) or
+    ``reconnected`` (back without a reboot).
+    """
+    if "HIL_SERIAL_DISCONNECT" not in text:
+        return None
+    info: Dict[str, Any] = {"disconnects": text.count("HIL_SERIAL_DISCONNECT"),
+                            "rebooted": "HIL_DUT_REBOOTED" in text, "start_resent": "HIL_START_RESENT" in text}
+    failed = re.search(r"HIL_RESUME_FAILED reason=(\w+)", text)
+    if failed:
+        info.update(outcome="resume_failed", reason=failed.group(1))
+    elif "HIL_SERIAL_RECONNECT_FAILED" in text:
+        info["outcome"] = "reconnect_failed"
+    elif info["start_resent"]:
+        info["outcome"] = "resumed"
+    else:
+        info["outcome"] = "reconnected"
+    return info
+
+
 def next_arena_kb(arena_kb: int, missing: Optional[int], step_kb: int) -> int:
     """Arena for the next attempt: current + TFLM's missing bytes + a margin, or + step_kb."""
     if missing:
@@ -343,8 +367,12 @@ class McuBackend(Backend):
                     "path": str(output), "log": str(log), "wall_s": wall_s}
         parsed = bench.parse_results_file(output)
         text = output.read_text(encoding="utf-8")
-        if parsed.get("status") != "ok" and "HIL_SERIAL_RECONNECT_FAILED" in text:
-            # The board dropped off USB mid-run and never came back (hil_protocol reconnect gave up).
+        recovery = serial_recovery(text)
+        if recovery:
+            parsed["serial_recovery"] = recovery
+        if parsed.get("status") != "ok" and ("HIL_SERIAL_RECONNECT_FAILED" in text or "HIL_RESUME_FAILED" in text):
+            # The board dropped off USB mid-run and never came back (hil_protocol reconnect gave up),
+            # or it rebooted / dropped again after START was resent once.
             parsed["reason"] = "serial_disconnected"
         upload = re.findall(r"upload_s=([0-9.]+)", text)
         parsed.update(log=str(log), wall_s=wall_s, upload_s=float(upload[-1]) if upload else None)
@@ -449,7 +477,8 @@ class McuBackend(Backend):
                 result = self._attempt(candidate, info, arena_kb, memory, runs, warmup, port, out_dir)
                 missing = tflm_missing_bytes(result)
                 attempts.append({k: result.get(k) for k in ("status", "reason", "path", "arena_used_bytes", "wall_s",
-                                                            "upload_s")}
+                                                            "upload_s", "serial_recovery", "overflow_bytes",
+                                                            "overflow_region")}
                                 | {"arena_kb": arena_kb, "memory": memory, "tflm_missing_bytes": missing})
                 if result.get("reason") == "arena_too_small":
                     # Size the next arena from TFLM's own "missing: N" report (one jump instead of
@@ -483,6 +512,11 @@ class McuBackend(Backend):
                    "total_macs": info["total_macs"], "port": port,
                    "build_cache": str(self.build_cache) if self.build_cache is not None else None}
         details["deployed_ram"] = deployed
+        if result.get("serial_recovery"):
+            details["serial_recovery"] = result["serial_recovery"]
+        if result.get("overflow_bytes") is not None:
+            # Linker overflow (RAM or flash region), parsed from "region ... overflowed by N bytes".
+            details["linker_overflow"] = {"bytes": result["overflow_bytes"], "region": result.get("overflow_region")}
         reason = result.get("reason")
         if result.get("status") == "ok" and not deployed.get("fits", False):
             # The model ran, but model + runtime + front end exceed the board's RAM.

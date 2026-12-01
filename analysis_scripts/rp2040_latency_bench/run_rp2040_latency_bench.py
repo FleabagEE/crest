@@ -121,6 +121,19 @@ def infeasible_line(model_id: str, reason: str, arena_bytes: int, board_id: str 
 _SUMMARY_FIELD_RE = re.compile(r"\b(\w+)=([-\w.+@]+)")
 
 
+def lines_after_resend(serial_log: List[str]) -> List[str]:
+    """The serial lines that belong to the measurement that finished.
+
+    After a reconnect where the board rebooted, hil_protocol sends START once
+    more (marker ``HIL_START_RESENT``); only the lines after it count, so run
+    lines from the interrupted first run never mix into the median.
+    """
+    log = list(serial_log)
+    if "HIL_START_RESENT" not in log:
+        return log
+    return log[len(log) - log[::-1].index("HIL_START_RESENT"):]
+
+
 def parse_results_file(path: Path) -> Dict[str, Any]:
     """Parse a results file written by :func:`write_results`.
 
@@ -207,6 +220,9 @@ def run_attempt(
     if overflow is not None or not compile_result.success:
         reason = f"{overflow}_overflow" if overflow else "compile_failed"
         summary.update(status="infeasible", reason=reason, infeasible_line=infeasible_line(model_id, reason, arena_bytes, BOARDS[args.board].board_id))
+        # Bytes over the limit from the linker ("region `dram0_0_seg' overflowed by 1592 bytes"), if printed.
+        if getattr(compile_result, "overflow_bytes", None) is not None:
+            summary.update(overflow_bytes=compile_result.overflow_bytes, overflow_region=compile_result.overflow_region)
         return summary
     if args.compile_only:
         summary.update(status="compiled", reason=None)
@@ -229,11 +245,12 @@ def run_attempt(
         measured_inference_runs=args.runs,
         dut_ready_timeout_s=args.dut_ready_timeout_s,
     )
-    records = parse_run_lines(measure_result.serial_log)
+    measured_log = lines_after_resend(measure_result.serial_log)
+    records = parse_run_lines(measured_log)
     summary["serial_log"] = list(measure_result.serial_log)
     summary["records"] = records
     summary["latency_s"] = measure_result.latency_s
-    summary["env"] = parse_env_line(measure_result.serial_log)
+    summary["env"] = parse_env_line(measured_log)
     ok_records = [record for record in records if record.get("status") == "ok"]
     if measure_result.latency_s is not None and ok_records:
         summary.update(status="ok", reason=None)
@@ -310,7 +327,9 @@ def write_results(path: Path, args: argparse.Namespace, attempts: List[Dict[str,
         )
     else:
         lines.append("# summary:")
-        lines.append(f"#   status=infeasible reason={final.get('reason')}")
+        overflow = (f" overflow_bytes={final['overflow_bytes']} overflow_region={final.get('overflow_region')}"
+                    if final.get("overflow_bytes") is not None else "")
+        lines.append(f"#   status=infeasible reason={final.get('reason')}{overflow}")
         lines.append("#")
         lines.append("# raw lines:")
         lines.append(final.get("infeasible_line", ""))
