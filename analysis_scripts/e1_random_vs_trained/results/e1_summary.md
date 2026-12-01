@@ -17,3 +17,5 @@ Worker backends (10 timed runs after 3 warm-up, median; same arena search and PS
 Largest inference difference: 0.85 % (threshold 5 %). Trial 004 on the ESP32-S3 needs an ~807 KB ESP-NN buffer, so both versions ran with an 801 KiB PSRAM arena.
 
 The only structural difference: each trained model has one more constant tensor (the dummy's initial BatchNorm constants are deduplicated by the converter), +0.8-1.5 KB of file, +16 B of arena.
+
+Per-run data: `e1_per_run_samples.csv` holds all 120 timed runs (10 per board, trial and variant; the medians above are their medians), and `e1_pi_conditions.csv` the Pi's run conditions (LiteRT 2.3.0, 1 thread, `performance` governor at 1.8 GHz, no throttling, 46.7-49.2 °C). Both are extracted from the per-trial bench files, which are kept out of git (backed up locally).
