@@ -107,17 +107,22 @@ NAS v1 at **128 mel bins** (2026-11-29, `CREST_LOGMEL_MELS=128`,
 `v1_1s_128_73277a68...` and the `mel_128` sample's `trial_001_dummy.tflite`
 input quantization, scale 0.028215, zero point -36):
 
-| | Host q31 | ESP32-S3 (240 MHz) | Pi 4, 1 thread | RP2040 |
+| | Host q31 | ESP32-S3 (240 MHz) | Pi 4, 1 thread | RP2040 (125 MHz, replacement board) |
 |---|---|---|---|---|
-| frames per clip | 101 | 101 | 101 | - |
-| board vs host q31 | - | bit-exact | Pi int8 identical to host (real 128-mel stats, 2026-11-29) | not measured (board faulty) |
-| max / mean abs log-mel err vs Python | 0.0065 / 0.000055 | same | - | - |
-| int8 differ from Python | 0.027% (35 of 129,280, all +-1) | same | - | - |
-| one frame | - | 0.651 ms (64 mel: 0.624) | - | - |
-| 1 s window | - | 69.15 ms (64 mel: 64.69) | 15.23 ms (64 mel: 10.06) | - |
-| 2 s window | - | 137.55 ms (64 mel: 128.68) | 23.45 ms (64 mel: 15.47) | - |
-| golden sketch flash / RAM | - | 1,180,480 / 152,572 B | - | - |
+| frames per clip | 101 | 101 | 101 | 101 |
+| board vs host q31 | - | bit-exact | Pi int8 identical to host (real 128-mel stats, 2026-11-29) | bit-exact (10 clips, 2026-12-03) |
+| max / mean abs log-mel err vs Python | 0.0065 / 0.000055 | same | - | same |
+| int8 differ from Python | 0.027% (35 of 129,280, all +-1) | same | - | same |
+| one frame | - | 0.651 ms (64 mel: 0.624) | - | 4.737 ms (64 mel: 4.633) |
+| 1 s window | - | 69.15 ms (64 mel: 64.69) | 15.23 ms (64 mel: 10.06) | 493.60 ms (64 mel: 475.05) |
+| 2 s window | - | 137.55 ms (64 mel: 128.68) | 23.45 ms (64 mel: 15.47) | 982.14 ms (64 mel: 945.18) |
+| golden sketch flash / RAM | - | 1,180,480 / 152,572 B | - | 434,871 / 151,960 B |
 
 Dumps: `results/host_nas_v1_128mel_mel128trial001_q31_20261129_150529.json`,
 `results/xiao_esp32s3_board_dump_nas_v1_128mel_q31_20261129_150645.txt`
 (+ `.json`); log in `results/logs/`.
+RP2040 (2026-12-03, replacement board): dump `results/board_dump_nas_v1_128mel_q31_20261203_170819.txt`;
+the 64-mel numbers in that column are this board's re-check (`results/board_dump_nas_v1_q31_20261203_170025.txt`,
++0.10 % vs the 2026-11-27 board). RAM: the 128-mel streaming pipeline (34,068 B) plus the runtime base
+(50,512 B) leaves 140,420 B of the 225,000 B cap for the tensor arena; the mel_128 sample models need
+~263 KB (trial_001) and ~2.8 MB (trial_003), so both are ram_limit on the RP2040.

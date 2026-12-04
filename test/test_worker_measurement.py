@@ -119,10 +119,16 @@ class LatencyRuleTests(unittest.TestCase):
         self.assertAlmostEqual(got["logmel_latency_ms"], pi128 * 1e3)
         self.assertEqual(got["measurement_status"], "valid")
 
-    def test_128_mel_rp2040_is_pending(self):
-        """No 128-mel RP2040 timing yet (board faulty): missing_frontend_latency, never the 64-mel number."""
+    def test_128_mel_rp2040_uses_its_own_timing(self):
+        """128-mel RP2040 (measured 2026-12-03, replacement board): its own timing, never the 64-mel number."""
+        rp128 = PREP["boards"]["rp2040"]["threads_1_mel128"]
+        self.assertEqual(rp128["mel_bins"], 128)
+        self.assertNotIn("pending", rp128)
         got = wm.latency_and_energy_fields("RP2040", 0.3, 1.0, 1.0, mel_bins=128)
-        self.assertEqual((got["measurement_status"], got["measurement_failure_reason"]), ("error", "missing_frontend_latency"))
+        self.assertEqual(got["logmel_latency_ms"], round(rp128["window_s"][1] * 1e3, 3))
+        self.assertAlmostEqual(got["logmel_latency_ms"], 493.603)
+        self.assertNotAlmostEqual(got["logmel_latency_ms"], wm.logmel_window_s("RP2040", 1.0) * 1e3, places=1)
+        self.assertEqual(got["measurement_status"], "valid")  # 493.6 + 300 ms <= 1000 ms
         self.assertAlmostEqual(wm.logmel_window_s("ESP32-S3", 1.0, mel_bins=128) * 1e3, 69.147)
 
     def test_estimator_loader_filters_by_mel(self):

@@ -1,0 +1,491 @@
+{
+ "pilot": "analysis_scripts/hil_worker/results/inputs/pilot_joint_4",
+ "runs": 10,
+ "warmup": 3,
+ "records": [
+  {
+   "trial": 1,
+   "board": "RP2040",
+   "variant": "dummy",
+   "model": "trial_001_dummy.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 1640.8685,
+   "samples_us": [
+    1640866.0,
+    1640890.0,
+    1640869.0,
+    1640857.0,
+    1640888.0,
+    1640917.0,
+    1640836.0,
+    1640880.0,
+    1640868.0,
+    1640844.0
+   ],
+   "arena_used_bytes": 135236,
+   "arena_kb": 145,
+   "static_ram_bytes": 198632,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": 185388,
+   "flash_bytes": 384892,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 185388,
+    "frontend_overhead_bytes": 27348,
+    "deployed_internal_ram_bytes": 212736,
+    "limit_bytes": 225000,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "internal_sram"
+   },
+   "wall_s": 52.8,
+   "details": {
+    "attempts": [
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_dummy/bench/rp2040_a145_internal_sram_20261203_164600.txt",
+      "arena_used_bytes": 135236,
+      "wall_s": 48.778509025025414,
+      "upload_s": 18.4,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 145,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 185388,
+       "frontend_overhead_bytes": 27348,
+       "deployed_internal_ram_bytes": 212736,
+       "limit_bytes": 225000,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "internal_sram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 134432,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 6966336,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 185388,
+     "frontend_overhead_bytes": 27348,
+     "deployed_internal_ram_bytes": 212736,
+     "limit_bytes": 225000,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "internal_sram"
+    },
+    "memory_location": "internal_sram",
+    "arena_kb": 145,
+    "arena_used_bytes": 135236,
+    "static_ram_bytes": 198632,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "internal arena: static DRAM already includes it; unused part subtracted"
+   }
+  },
+  {
+   "trial": 1,
+   "board": "RP2040",
+   "variant": "trained",
+   "model": "trial_001_trained.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 1644.3325,
+   "samples_us": [
+    1644492.0,
+    1644248.0,
+    1644280.0,
+    1644315.0,
+    1644319.0,
+    1644300.0,
+    1644353.0,
+    1644363.0,
+    1644366.0,
+    1644346.0
+   ],
+   "arena_used_bytes": 135252,
+   "arena_kb": 145,
+   "static_ram_bytes": 198632,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": 185404,
+   "flash_bytes": 385716,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 185404,
+    "frontend_overhead_bytes": 27348,
+    "deployed_internal_ram_bytes": 212752,
+    "limit_bytes": 225000,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "internal_sram"
+   },
+   "wall_s": 50.3,
+   "details": {
+    "attempts": [
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_trained/bench/rp2040_a145_internal_sram_20261203_164649.txt",
+      "arena_used_bytes": 135252,
+      "wall_s": 50.23823131201789,
+      "upload_s": 19.3,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 145,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 185404,
+       "frontend_overhead_bytes": 27348,
+       "deployed_internal_ram_bytes": 212752,
+       "limit_bytes": 225000,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "internal_sram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 134432,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 6966336,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 185404,
+     "frontend_overhead_bytes": 27348,
+     "deployed_internal_ram_bytes": 212752,
+     "limit_bytes": 225000,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "internal_sram"
+    },
+    "memory_location": "internal_sram",
+    "arena_kb": 145,
+    "arena_used_bytes": 135252,
+    "static_ram_bytes": 198632,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "internal arena: static DRAM already includes it; unused part subtracted"
+   }
+  },
+  {
+   "trial": 2,
+   "board": "RP2040",
+   "variant": "dummy",
+   "model": "trial_002_dummy.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 1466.9155,
+   "samples_us": [
+    1466956.0,
+    1466919.0,
+    1466932.0,
+    1466887.0,
+    1466927.0,
+    1466909.0,
+    1466906.0,
+    1466916.0,
+    1466915.0,
+    1466900.0
+   ],
+   "arena_used_bytes": 134980,
+   "arena_kb": 144,
+   "static_ram_bytes": 197608,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": 185132,
+   "flash_bytes": 383956,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 185132,
+    "frontend_overhead_bytes": 27348,
+    "deployed_internal_ram_bytes": 212480,
+    "limit_bytes": 225000,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "internal_sram"
+   },
+   "wall_s": 53.0,
+   "details": {
+    "attempts": [
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_dummy/bench/rp2040_a144_internal_sram_20261203_164740.txt",
+      "arena_used_bytes": 134980,
+      "wall_s": 52.93341387499822,
+      "upload_s": 18.5,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 144,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 185132,
+       "frontend_overhead_bytes": 27348,
+       "deployed_internal_ram_bytes": 212480,
+       "limit_bytes": 225000,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "internal_sram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 134048,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 7965248,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 185132,
+     "frontend_overhead_bytes": 27348,
+     "deployed_internal_ram_bytes": 212480,
+     "limit_bytes": 225000,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "internal_sram"
+    },
+    "memory_location": "internal_sram",
+    "arena_kb": 144,
+    "arena_used_bytes": 134980,
+    "static_ram_bytes": 197608,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "internal arena: static DRAM already includes it; unused part subtracted"
+   }
+  },
+  {
+   "trial": 2,
+   "board": "RP2040",
+   "variant": "trained",
+   "model": "trial_002_trained.tflite",
+   "status": "ok",
+   "reason": "",
+   "ram_pass": true,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": 1468.6385,
+   "samples_us": [
+    1468744.0,
+    1468649.0,
+    1468626.0,
+    1468620.0,
+    1468632.0,
+    1468614.0,
+    1468646.0,
+    1468615.0,
+    1468646.0,
+    1468645.0
+   ],
+   "arena_used_bytes": 134996,
+   "arena_kb": 144,
+   "static_ram_bytes": 197608,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": 185148,
+   "flash_bytes": 385076,
+   "deployed_ram": {
+    "internal_static_ram_bytes": 185148,
+    "frontend_overhead_bytes": 27348,
+    "deployed_internal_ram_bytes": 212496,
+    "limit_bytes": 225000,
+    "mel_bins": 64,
+    "fits": true,
+    "memory": "internal_sram"
+   },
+   "wall_s": 67.1,
+   "details": {
+    "attempts": [
+     {
+      "status": "ok",
+      "reason": null,
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_trained/bench/rp2040_a144_internal_sram_20261203_164833.txt",
+      "arena_used_bytes": 134996,
+      "wall_s": 66.73363752799924,
+      "upload_s": 39.0,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 144,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null,
+      "deployed_fit": {
+       "internal_static_ram_bytes": 185148,
+       "frontend_overhead_bytes": 27348,
+       "deployed_internal_ram_bytes": 212496,
+       "limit_bytes": 225000,
+       "mel_bins": 64,
+       "fits": true,
+       "memory": "internal_sram"
+      }
+     }
+    ],
+    "arena_estimate_bytes": 134048,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 7965248,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {
+     "internal_static_ram_bytes": 185148,
+     "frontend_overhead_bytes": 27348,
+     "deployed_internal_ram_bytes": 212496,
+     "limit_bytes": 225000,
+     "mel_bins": 64,
+     "fits": true,
+     "memory": "internal_sram"
+    },
+    "memory_location": "internal_sram",
+    "arena_kb": 144,
+    "arena_used_bytes": 134996,
+    "static_ram_bytes": 197608,
+    "peak_ram_scope": "static RAM incl. the used tensor arena (PSRAM arena added if used)",
+    "ram_accounting": "internal arena: static DRAM already includes it; unused part subtracted"
+   }
+  },
+  {
+   "trial": 4,
+   "board": "RP2040",
+   "variant": "dummy",
+   "model": "trial_004_dummy.tflite",
+   "status": "infeasible",
+   "reason": "ram_limit",
+   "ram_pass": false,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": null,
+   "samples_us": [],
+   "arena_used_bytes": null,
+   "arena_kb": null,
+   "static_ram_bytes": null,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": null,
+   "flash_bytes": null,
+   "deployed_ram": {},
+   "wall_s": 9.9,
+   "details": {
+    "attempts": [
+     {
+      "status": "infeasible",
+      "reason": "ram_overflow",
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_dummy/bench/rp2040_a842_internal_sram_20261203_164940.txt",
+      "arena_used_bytes": null,
+      "wall_s": 9.870027183002094,
+      "upload_s": null,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 842,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null
+     }
+    ],
+    "arena_estimate_bytes": 782944,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 28090176,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {},
+    "bench_reason": "ram_overflow",
+    "memory_location": "internal_sram"
+   }
+  },
+  {
+   "trial": 4,
+   "board": "RP2040",
+   "variant": "trained",
+   "model": "trial_004_trained.tflite",
+   "status": "infeasible",
+   "reason": "ram_limit",
+   "ram_pass": false,
+   "ops": [
+    "ADD",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "MEAN",
+    "SOFTMAX"
+   ],
+   "inference_ms": null,
+   "samples_us": [],
+   "arena_used_bytes": null,
+   "arena_kb": null,
+   "static_ram_bytes": null,
+   "memory_location": "internal_sram",
+   "peak_ram_bytes": null,
+   "flash_bytes": null,
+   "deployed_ram": {},
+   "wall_s": 3.2,
+   "details": {
+    "attempts": [
+     {
+      "status": "infeasible",
+      "reason": "ram_overflow",
+      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_trained/bench/rp2040_a842_internal_sram_20261203_164950.txt",
+      "arena_used_bytes": null,
+      "wall_s": 3.132600773999002,
+      "upload_s": null,
+      "serial_recovery": null,
+      "overflow_bytes": null,
+      "overflow_region": null,
+      "arena_kb": 842,
+      "memory": "internal_sram",
+      "tflm_missing_bytes": null
+     }
+    ],
+    "arena_estimate_bytes": 782944,
+    "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
+    "total_macs": 28090176,
+    "port": "/dev/ttyACM0",
+    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "deployed_ram": {},
+    "bench_reason": "ram_overflow",
+    "memory_location": "internal_sram"
+   }
+  }
+ ]
+}

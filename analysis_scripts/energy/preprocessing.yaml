@@ -44,6 +44,9 @@ boards:
         2026-11-27: frame median over 101 frames; window medians of 5 runs
         (101 / 201 frames + normalized int8 quantization).
         results/board_dump_nas_v1_q31_20261127_092611.txt
+        Re-checked on the replacement board 2026-12-03 (pilot_joint_4 manifest + trial_001,
+        bit-exact): 4.633 / 475.052 / 945.176 ms (+0.10 % on the windows); values kept.
+        results/board_dump_nas_v1_q31_20261203_170025.txt
       legacy:
         frame_s: 0.004626
         window_s:
@@ -54,11 +57,19 @@ boards:
           frames; window medians of 5 runs (98 / 198 frames + int8 quantization).
           Re-measured 2026-11-02: 4.62 ms / 457.4 ms / 924.1 ms.
     threads_1_mel128:
-      # Not measured: the Nano RP2040 Connect has a USB hardware fault (2026-11-29, spare
-      # pending). Pending, so a 128-mel RP2040 request raises MissingLogmelTiming
-      # (missing_frontend_latency) instead of reusing the 64-mel timing.
-      pending: true
       mel_bins: 128
+      frame_s: 0.004737
+      window_s:
+        1: 0.493603
+        2: 0.982136
+      source: >-
+        Nano RP2040 Connect (replacement board, serial 804223501C637258), sketches/logmel_golden
+        with CREST_LOGMEL_MELS=128 (NAS v1 integer q31 front end), bit-exact with the host build
+        on 10 clips (5 synthetic + 5 UrbanSound8K); Ping-Hung's 128-mel cache manifest
+        (v1_1s_128_73277a68...) and the mel_128 sample's trial_001 input quantization. PCM in
+        RAM, 125 MHz, 2026-12-03: frame median over 101 frames; window medians of 5 runs.
+        A 5-clip build gave 4.749 / 492.926 / 980.726 ms (-0.14 %).
+        results/board_dump_nas_v1_128mel_q31_20261203_170819.txt
   rpi4:
     # NAS v1 front end (embedded-systme-project crest_integration nas/data.py):
     # nas.data.extract (librosa 0.11.0, center=True, constant padding) + the
