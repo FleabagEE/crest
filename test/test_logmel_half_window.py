@@ -60,5 +60,21 @@ class PiTimingScriptTests(unittest.TestCase):
         self.assertEqual(values["check_shape"], "101x64")  # the int8 check against the host stays the 1 s window
 
 
+class HalfWindowTableTests(unittest.TestCase):
+    """preprocessing.yaml has a measured 0.5 s window for every board and mel count (half_L)."""
+
+    def test_every_board_and_mel_count_has_a_half_second_window(self):
+        sys.path.insert(0, str(ROOT / "src"))
+        from crest import worker_measurement as wm
+        for board in ("RP2040", "ESP32-S3", "Pi4"):
+            for mel in (64, 128):
+                with self.subTest(board=board, mel=mel):
+                    half, full = wm.logmel_window_s(board, 0.5, mel_bins=mel), wm.logmel_window_s(board, 1.0, mel_bins=mel)
+                    self.assertGreater(half, 0.0)
+                    self.assertLess(half, full)
+                    got = wm.latency_and_energy_fields(board, 0.01, 0.5, 1.0, mel_bins=mel)
+                    self.assertEqual(got["logmel_latency_ms"], round(half * 1e3, 3))
+
+
 if __name__ == "__main__":
     unittest.main()

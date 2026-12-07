@@ -35,9 +35,11 @@ boards:
       mel_bins: 64
       frame_s: 0.004611
       window_s:
+        0.5: 0.239851
         1: 0.474591
         2: 0.944239
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; bit-exact with the host on 10 clips cropped to 0.5 s): results/board_dump_nas_v1_q31_20261206_191418.txt.
         Nano RP2040 Connect, sketches/logmel_golden, NAS v1 integer q31 front end
         (crest_logmel.h default build, bit-exact with the host build on 10 clips;
         sample_64 manifest + trial_001 input quantization), PCM in RAM, 125 MHz,
@@ -60,9 +62,11 @@ boards:
       mel_bins: 128
       frame_s: 0.004737
       window_s:
+        0.5: 0.249045
         1: 0.493603
         2: 0.982136
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; bit-exact with the host on 10 clips cropped to 0.5 s): results/board_dump_nas_v1_128mel_q31_20261206_192245.txt.
         Nano RP2040 Connect (replacement board, serial 804223501C637258), sketches/logmel_golden
         with CREST_LOGMEL_MELS=128 (NAS v1 integer q31 front end), bit-exact with the host build
         on 10 clips (5 synthetic + 5 UrbanSound8K); Ping-Hung's 128-mel cache manifest
@@ -84,9 +88,11 @@ boards:
       mel_bins: 64
       frame_s: 0.00009962
       window_s:
+        0.5: 0.0072566
         1: 0.0100614
         2: 0.0154674
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; int8 identical to the host on the 1 s check window): results/pi_logmel_nas_timing_20261206_192824.json.
         2026-11-27, performance governor, 1.8 GHz, throttled 0x0 before and after,
         48.7 -> 52.1 C, 1 BLAS thread; window medians of 50 runs (1 s p95 10.111 ms).
         frame_s = the 1 s window / 101 frames (amortized per-hop cost). A single-frame
@@ -109,9 +115,11 @@ boards:
       mel_bins: 128
       frame_s: 0.00015080
       window_s:
+        0.5: 0.011244
         1: 0.0152310
         2: 0.0234489
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; int8 identical to the host on the 1 s check window): results/pi_logmel_nas_timing_128mel_20261206_192842.json.
         NAS v1 front end at 128 mels (nas.data.extract(wave, 128) + per-mel normalization +
         int8 quantization) with Ping-Hung's 128-mel cache manifest (v1_1s_128_73277a68...,
         inputs/manifest_128.json) and the mel_128 sample's input quantization (scale 0.028215,
@@ -146,9 +154,11 @@ boards:
       mel_bins: 64
       frame_s: 0.000624
       window_s:
+        0.5: 0.032686
         1: 0.064692
         2: 0.128680
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; bit-exact with the host on 10 clips cropped to 0.5 s): results/xiao_esp32s3_board_dump_nas_v1_q31_20261206_192510.txt.
         XIAO ESP32-S3 Sense, sketches/logmel_golden, the same NAS v1 integer q31
         front end (vendored kissfft, bit-exact with the host build on 10 clips),
         PCM in RAM, 240 MHz, Wi-Fi/BT off, 2026-11-27: frame median over 101
@@ -166,9 +176,11 @@ boards:
       mel_bins: 128
       frame_s: 0.000651
       window_s:
+        0.5: 0.034921
         1: 0.069147
         2: 0.137546
       source: >-
+        0.5 s window measured 2026-12-06 (51 frames; bit-exact with the host on 10 clips cropped to 0.5 s): results/xiao_esp32s3_board_dump_nas_v1_128mel_q31_20261206_192613.txt.
         XIAO ESP32-S3 Sense, sketches/logmel_golden with CREST_LOGMEL_MELS=128 (NAS v1 integer
         q31 front end, vendored kissfft), bit-exact with the host build on 10 clips; Ping-Hung's
         128-mel cache manifest (v1_1s_128_73277a68...) and the mel_128 sample's trial_001 input
