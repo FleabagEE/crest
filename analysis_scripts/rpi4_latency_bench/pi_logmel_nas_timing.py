@@ -12,6 +12,7 @@ chirp:
   std (``(x - mean) / (std + epsilon)``, float32), then int8 with the model's
   input scale / zero point (``clip(rint(x / scale) + zero_point)``);
 - ``window_2s_us_*``: the same for a 2 s window (201 frames);
+- ``window_0.5s_us_*``: the same for a 0.5 s window (51 frames; the L = 0.5 s study);
 - ``frame_us_*``: the same librosa call for one frame (512 samples,
   ``center=False``: one 400-sample Hann frame inside the 512-point FFT) plus
   its normalization and quantization, i.e. the work for one 10 ms hop when
@@ -92,14 +93,16 @@ def main():
             center=False, power=2.0, fmin=0, fmax=8000, htk=False, norm="slaney")
         return np.log(np.maximum(power, 1e-6)).T.astype(np.float32)
 
-    w1, w2 = chirp(1.0), chirp(2.0)
+    w1, w2, w05 = chirp(1.0), chirp(2.0), chirp(0.5)
     frame = w1[:512].copy()
     assert extract(w1, args.mel_bins).shape == (101, args.mel_bins)
+    assert extract(w05, args.mel_bins).shape == (51, args.mel_bins)
     assert frame_log_mel(frame).shape == (1, args.mel_bins)
     results = {
         "frame_us": time_call(lambda: to_int8(frame_log_mel(frame)), args.frame_runs, args.warmup),
         "window_1s_us": time_call(lambda: to_int8(extract(w1, args.mel_bins)), args.window_runs, args.warmup),
         "window_2s_us": time_call(lambda: to_int8(extract(w2, args.mel_bins)), args.window_runs, args.warmup),
+        "window_0.5s_us": time_call(lambda: to_int8(extract(w05, args.mel_bins)), args.window_runs, args.warmup),
     }
     print(f"threads={args.threads} numpy={np.__version__} librosa={librosa.__version__} "
           f"python={sys.version.split()[0]}", flush=True)

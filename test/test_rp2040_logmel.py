@@ -179,6 +179,21 @@ class NasReferenceTests(unittest.TestCase):
                     self.assertLessEqual(stats["int8_max_diff"], 1)
                     self.assertLess(stats["int8_diff_fraction"], 0.02)
 
+    def test_q31_matches_nas_front_end_on_half_second_windows(self):
+        """L = 0.5 s: 51 centred frames, same accuracy as the 1 s windows."""
+        fe = synthetic_frontend()
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = golden_logmel.build_host(32, Path(tmp), fe)
+            for name, pcm in golden_logmel.synthetic_clips(0.5).items():
+                self.assertEqual(len(pcm), 8000)
+                ref = golden_logmel.reference(pcm, fe)
+                stats = golden_logmel.compare(ref, golden_logmel.reference_int8(ref, fe), golden_logmel.run_host(binary, pcm))
+                with self.subTest(clip=name):
+                    self.assertEqual(stats["frames"], 51)
+                    self.assertLess(stats["max_abs_err"], 0.01)
+                    self.assertLessEqual(stats["int8_max_diff"], 1)
+                    self.assertLess(stats["int8_diff_fraction"], 0.02)
+
 
 if __name__ == "__main__":
     unittest.main()

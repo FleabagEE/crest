@@ -107,7 +107,8 @@ def main() -> int:
                    check_int8_differ_vs_host=float((diff > 0).mean()), check_int8_max_diff_vs_host=int(diff.max()))
         report["runs"][str(threads)] = run
         print(f"threads={threads}: 1 s window {run['window_1s_us_median']:.1f} us (p95 {run['window_1s_us_p95']:.1f}), "
-              f"2 s window {run['window_2s_us_median']:.1f} us, frame {run['frame_us_median']:.1f} us; "
+              f"2 s window {run['window_2s_us_median']:.1f} us, "
+              f"0.5 s window {run.get('window_0.5s_us_median', float('nan')):.1f} us, frame {run['frame_us_median']:.1f} us; "
               f"pi numpy {run.get('numpy')} librosa {run.get('librosa')}; int8 vs host differ "
               f"{run['check_int8_differ_vs_host'] * 100:.3f}% (max {run['check_int8_max_diff_vs_host']}); "
               f"throttled {run['throttled_before']} -> {run['throttled_after']}, "

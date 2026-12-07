@@ -16,6 +16,7 @@
 //   3. times full windows computed in batch (all frames + int8 quantization)
 //      for 1 s (101 frames; legacy 98) and 2 s (201; legacy 198):
 //      "TIMING batch_1s_us runs=.. min=.. median=.. max=..";
+//      (then batch_2s_us and batch_0.5s_us: 101 / 201 / 51 frames, NAS v1 centred framing);
 // then prints DONE. PCM for timing is copied into RAM first (as mic DMA
 // would deliver it); the dump reads clips from flash.
 #include <Arduino.h>
@@ -201,9 +202,10 @@ void setup() {
   PrintStats("frame_us", g_samples_us, frames_1s, "n");
 
   // 3. Batch windows.
-  const int window_samples[2] = {CREST_LOGMEL_SAMPLE_RATE, kMaxSamples2s};
-  const char* labels[2] = {"batch_1s_us", "batch_2s_us"};
-  for (int w = 0; w < 2; ++w) {
+  // 0.5 s is appended (the L = 0.5 s study), so the 1 s / 2 s lines keep their order.
+  const int window_samples[3] = {CREST_LOGMEL_SAMPLE_RATE, kMaxSamples2s, CREST_LOGMEL_SAMPLE_RATE / 2};
+  const char* labels[3] = {"batch_1s_us", "batch_2s_us", "batch_0.5s_us"};
+  for (int w = 0; w < 3; ++w) {
     uint32_t runs[GOLDEN_TIMING_RUNS];
     for (int r = 0; r < GOLDEN_TIMING_RUNS; ++r) {
       const uint32_t t0 = micros();
