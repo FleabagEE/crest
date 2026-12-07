@@ -51,14 +51,17 @@ class LatencyRuleTests(unittest.TestCase):
         self.assertEqual(got["measurement_status"], "valid")
         self.assertGreater(got["energy_mj"], 0.0)
 
-    def test_energy_infeasible_is_reported_as_latency_limit(self):
-        """Latency rule passes but no time to sleep (S > L, t > S - L): InfeasibleTiming -> latency_limit."""
+    def test_compute_overlapping_listening_is_valid(self):
+        """S > L, t > S - L but the latency rule passes: valid, with overlap energy (no sleep term).
+
+        Before 2026-12-06 this was infeasible / latency_limit with blank energy, which the host's
+        v3 turned into an Optuna FAIL (it can only confirm latency_ms > 1000 * S).
+        """
         got = wm.latency_and_energy_fields("RP2040", 0.6, 1.0, 1.5)
         self.assertLessEqual(got["latency_ms"], 1500.0)
-        self.assertEqual(got["measurement_status"], "infeasible")
-        self.assertEqual(got["measurement_failure_reason"], "latency_limit")
-        self.assertNotEqual(got["latency_ms"], "")
-        self.assertEqual(got["energy_mj"], "")
+        self.assertEqual((got["measurement_status"], got["measurement_failure_reason"]), ("valid", ""))
+        self.assertGreater(got["energy_mj"], 0.0)
+        self.assertEqual(got["energy_source"], "estimated")
 
     def test_limit_is_inclusive(self):
         """latency_ms == 1000 * S passes."""
@@ -180,6 +183,56 @@ class RoundingTests(unittest.TestCase):
         t = 0.0329094
         got = wm.latency_and_energy_fields("ESP32-S3", t, 1.0, 1.0)
         self.assertAlmostEqual(got["energy_mj"], we.energy_per_window_mj("ESP32-S3", t, 1.0, 1.0).energy_mj, places=12)
+
+
+class HalfWindowEnergyTests(unittest.TestCase):
+    """S = L regression on baseline1's rows, and the half_L (L = 0.5, S = 1.0) overlap."""
+
+    def test_baseline1_rows_are_reproduced(self):
+        """S = L: every written energy (127 rows) is reproduced, energy_source unchanged."""
+        import csv
+        rows = list(csv.DictReader(open(Path(__file__).parent / "data" / "baseline1_energy_rows.csv")))
+        self.assertEqual(len(rows), 127)
+        for r in rows:
+            got = we.energy_per_window_mj(r["platform"], float(r["inference_latency_ms"]) / 1e3, float(r["L_s"]),
+                                          float(r["S_s"]), mel_bins=int(r["mel_bins"]), power_source=r["power_source"])
+            with self.subTest(trial=r["trial_num"]):
+                # The written inference is rounded to 1 us; that alone moves energy by < 0.001 mJ.
+                self.assertAlmostEqual(got.energy_mj, float(r["energy_mj"]), delta=1e-3)
+                self.assertEqual(got.energy_source, r["energy_source"])
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Stand-in table (the 0.5 s window value is not used by the streaming energy model).
+        self.prep = Path(tmp.name) / "prep.yaml"
+        self.prep.write_text("hop_s: 0.01\nboards:\n  esp32s3:\n    threads_1:\n      mel_bins: 64\n"
+                             "      frame_s: 0.000624\n      window_s: {0.5: 0.0327, 1: 0.064692, 2: 0.12868}\n")
+
+    def half_l(self, inference_s):
+        return we.energy_per_window_mj("ESP32-S3", inference_s, 0.5, 1.0, mel_bins=64, power_source="measured",
+                                       preprocessing_path=self.prep)
+
+    def test_half_l_energy_source_follows_the_powers_used(self):
+        sleeping = self.half_l(0.2)  # t = 0.2006 < S - L: sleeps, so P_sleep (datasheet) is used
+        overlap = self.half_l(0.7)   # t = 0.7006 > S - L: no sleep; P_mic (measured) is used
+        self.assertEqual(sleeping.energy_source, "estimated")
+        self.assertEqual(overlap.energy_source, "measured")
+        self.assertGreater(overlap.energy_mj, sleeping.energy_mj)
+
+    def test_half_l_overlap_matches_the_formula(self):
+        ee = we.estimator()
+        power, _ = ee.apply_measured(ee.load_power())
+        b = power["esp32s3"]
+        frame, t_inf, L, S = 0.000624, 0.7, 0.5, 1.0
+        t = frame + t_inf
+        duty = frame / 0.01
+        o = t - (S - L)
+        for i, bound in enumerate(("low", "high")):
+            pa, pl, pm = b.active[1][i], b.listen[i], b.mic[i]
+            pl_eff = pl + duty * (pa - pl)
+            want = (pa * t + pl_eff * (L - o) + pm * o) * 1e3
+            self.assertAlmostEqual(getattr(self.half_l(t_inf), f"energy_mj_{bound}"), want, places=9)
 
 
 if __name__ == "__main__":

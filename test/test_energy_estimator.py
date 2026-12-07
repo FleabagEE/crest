@@ -40,8 +40,9 @@ class EnergyModelTests(unittest.TestCase):
         self.assertAlmostEqual(ee.energy_per_inference(0.5, 1.0, 4.0, 2.0, 1.0, 0.1), 2.0 * 0.5 + 1.0 * 1.0 + 0.1 * 2.5)
         with self.assertRaises(ValueError):
             ee.energy_per_inference(1.5, 1.0, 1.0, 1, 1, 1)
-        with self.assertRaises(ValueError):
-            ee.energy_per_inference(1.5, 1.0, 2.0, 1, 1, 1)  # t <= S but t > S - L
+        # t <= S but t > S - L: compute overlaps the next window's listening (no longer infeasible).
+        self.assertAlmostEqual(ee.energy_per_inference(1.5, 1.0, 2.0, 2.0, 1.0, 0.1, 0.01),
+                               2.0 * 1.5 + 1.0 * (1.0 - 0.5) + 0.01 * 0.5 + 0.1 * 0.0)
 
     def test_estimate_feasibility_and_bounds(self):
         # Window mismatch, bad status and slow pairs are excluded; feasible pairs get low/high energy and E/S power.
@@ -50,8 +51,8 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(ee.estimate(_pair(status="infeasible:arena"), 1.0, 1.0, POWER).reason,
                          "status infeasible:arena")
         self.assertEqual(ee.estimate(_pair(t=1.2), 1.0, 1.0, POWER).reason, "too slow (t > S)")
-        self.assertEqual(ee.estimate(_pair(t=1.2), 1.0, 2.0, POWER).reason,
-                         "too slow (t > S - L, no compute/listen overlap)")
+        overlap = ee.estimate(_pair(t=1.2), 1.0, 2.0, POWER)  # t > S - L: overlap, feasible
+        self.assertTrue(overlap.feasible)
         ok = ee.estimate(_pair(board="rpi4", threads=4, t=0.01), 1.0, 2.0, POWER)
         self.assertTrue(ok.feasible)
         self.assertAlmostEqual(ok.energy_j["low"], 6.4 * 0.01 + 2.7 * 1.0 + 2.7 * 0.99)
@@ -229,6 +230,45 @@ class CsvLoadingTests(unittest.TestCase):
         self.assertIsNone(pairs[1].latency_s)
         self.assertIsNone(pairs[1].val_acc)
         self.assertEqual(pairs[2].xnnpack, "default")
+
+
+class OverlapEnergyTests(unittest.TestCase):
+    """S > L with compute overlapping the next window's listening (half_L: L = 0.5 s, S = 1.0 s)."""
+
+    def old_formula(self, t, L, S, pa, pl, ps):
+        """The formula before 2026-12-06 (no overlap allowed)."""
+        return pa * t + pl * (S - t) if S <= L else pa * t + pl * L + ps * (S - L - t)
+
+    def test_identical_to_the_old_formula_without_overlap(self):
+        import itertools
+        for t, L, S in itertools.product((0.0, 0.01, 0.2, 0.49), (0.5, 1.0, 2.0), (0.5, 1.0, 2.0)):
+            if t > S or (S > L and t > S - L):
+                continue
+            with self.subTest(t=t, L=L, S=S):
+                self.assertEqual(ee.energy_per_inference(t, L, S, 0.44, 0.30, 0.016, 0.00928),
+                                 self.old_formula(t, L, S, 0.44, 0.30, 0.016))
+
+    def test_overlap_formula_and_continuity(self):
+        pa, pl, ps, pm = 0.44, 0.31, 0.016, 0.00928
+        L, S = 0.5, 1.0
+        for t in (0.6, 0.75, 1.0):
+            o = t - (S - L)
+            self.assertAlmostEqual(ee.energy_per_inference(t, L, S, pa, pl, ps, pm), pa * t + pl * (L - o) + pm * o)
+        eps = 1e-9
+        self.assertAlmostEqual(ee.energy_per_inference(0.5 - eps, L, S, pa, pl, ps, pm),
+                               ee.energy_per_inference(0.5 + eps, L, S, pa, pl, ps, pm), places=7)
+        with self.assertRaises(ValueError):
+            ee.energy_per_inference(1.01, L, S, pa, pl, ps, pm)  # t > S is still infeasible
+
+    def test_mic_power_per_board(self):
+        power = ee.load_power()
+        self.assertEqual(power["esp32s3"].mic, (0.00928, 0.00928))
+        self.assertAlmostEqual(power["rp2040"].mic[0], 0.65e-3 * 3.3 / 0.90)
+        self.assertAlmostEqual(power["rp2040"].mic[1], 0.65e-3 * 3.3 / 0.80)
+        self.assertEqual(power["rpi4"].mic, (0.0, 0.0))
+        _, provenance = ee.apply_measured(power)
+        self.assertIn("esp32s3.mic: measured (INA228: listen - idle_mic_off, 9.28 mW)", provenance)
+        self.assertTrue(any(p.startswith("rpi4.mic: none") for p in provenance))
 
 
 if __name__ == "__main__":

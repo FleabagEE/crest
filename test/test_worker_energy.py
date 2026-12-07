@@ -134,11 +134,13 @@ class MissingDataTests(unittest.TestCase):
             we.energy_per_window_mj("ESP32-S3", 0.05, 1.5, 1.5, design="naive")
 
     def test_infeasible_timing(self):
-        """Too slow for the stride, and too slow to sleep when S > L."""
+        """Too slow for the stride is infeasible; with S > L, t > S - L now overlaps instead (2026-12-06)."""
         with self.assertRaises(we.InfeasibleTiming):
             we.energy_per_window_mj("RP2040", 2.8, 1.0, 1.0)
+        overlap = we.energy_per_window_mj("RP2040", 0.6, 1.0, 1.5)  # t > S - L = 0.5 s: compute overlaps listening
+        self.assertGreater(overlap.energy_mj, 0.0)
         with self.assertRaises(we.InfeasibleTiming):
-            we.energy_per_window_mj("RP2040", 0.6, 1.0, 1.5)
+            we.energy_per_window_mj("RP2040", 1.6, 1.0, 1.5)  # t > S is still infeasible
 
     def test_bad_inputs(self):
         """Negative or non-finite times and unknown options are rejected."""

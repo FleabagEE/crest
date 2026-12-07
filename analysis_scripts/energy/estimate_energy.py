@@ -19,10 +19,12 @@ baseline for L = 2 s). It is infeasible if:
 
 - its benchmark status is not ``ok``;
 - ``t > S`` (it cannot keep up with the stride);
-- ``S > L`` and ``t > S - L``. This is a **conservative assumption**: compute
-  is not overlapped with listening, so each period is listen ``L``, compute
-  ``t``, sleep ``S - L - t``, and the sleep term must not go negative. If a
-  pair ever fails only this rule, revisit whether overlap is possible;
+- (removed 2026-12-06) the former ``S > L and t > S - L`` rule. With S = L the
+  model already assumes listening continues during inference (the streaming front
+  end captures on DMA), so S > L assumes the same: compute may overlap the next
+  window's listening, and the overlap ``o = max(0, t - (S - L))`` is charged as
+  ``P_mic`` on top of ``P_active`` (see :func:`energy_per_inference`). The only
+  latency rule is the worker's / host's ``log-mel + inference <= 1000 * S``;
 - the spec has a maximum response latency ``R`` and ``t > R``. Response
   latency is the time from the end of a window to the result. Today it is
   the measured ``invoke()`` time only; on-device log-mel preprocessing will
@@ -91,6 +93,8 @@ class BoardPower:
     active: Dict[int, Tuple[float, float]]
     listen: Tuple[float, float]
     sleep: Tuple[float, float]
+    # The microphone's own draw, charged only while compute overlaps listening (S > L).
+    mic: Tuple[float, float] = (0.0, 0.0)
 
     def active_for(self, threads: int) -> Tuple[float, float]:
         """Return ``P_active`` for a thread count (single-entry boards ignore it)."""
@@ -175,6 +179,17 @@ def _range(value: Sequence[float]) -> Tuple[float, float]:
     return low, high
 
 
+# P_mic per board (W, low/high) and where it comes from. Used only for the overlap o > 0.
+MIC_POWER: Dict[str, Tuple[Tuple[float, float], str]] = {
+    # INA228 on USB VBUS, 2026-11-29: listen (mic on, CPU idle) 302.65 mW - idle_mic_off 293.37 mW.
+    "esp32s3": ((0.00928, 0.00928), "measured (INA228: listen - idle_mic_off, 9.28 mW)"),
+    # board_power.yaml rp2040 components: MP34DT06J 0.65 mA (assumption) x 3.3 V / buck efficiency 0.90 / 0.80.
+    "rp2040": ((0.65e-3 * 3.3 / 0.90, 0.65e-3 * 3.3 / 0.80), "estimated (MP34DT06J 0.65 mA x 3.3 V / buck 0.90-0.80)"),
+    # The Pi's P_listen is idle power; no microphone is modelled (board_power.yaml P_listen note).
+    "rpi4": ((0.0, 0.0), "none (P_listen is idle power; no microphone modelled)"),
+}
+
+
 def load_power(path: Path = DEFAULT_POWER) -> Dict[str, BoardPower]:
     """Load ``board_power.yaml`` into ``BoardPower`` objects.
 
@@ -199,7 +214,8 @@ def load_power(path: Path = DEFAULT_POWER) -> Dict[str, BoardPower]:
         listen = _range(spec["P_listen"]["watts"])
         sleep_spec = spec["P_sleep"]
         sleep = listen if sleep_spec.get("same_as") == "P_listen" else _range(sleep_spec["watts"])
-        boards[name] = BoardPower(active=active, listen=listen, sleep=sleep)
+        boards[name] = BoardPower(active=active, listen=listen, sleep=sleep,
+                                  mic=MIC_POWER.get(name, ((0.0, 0.0), ""))[0])
     return boards
 
 
@@ -270,7 +286,8 @@ def apply_measured(
         else:
             provenance.append(f"{name}.sleep: " + ("= listen (measured idle)" if name == "rpi4" and listen != board.listen
                                                    else "datasheet (not measured)"))
-        merged[name] = BoardPower(active=active, listen=listen, sleep=sleep)
+        provenance.append(f"{name}.mic: {MIC_POWER.get(name, ((0.0, 0.0), 'none'))[1]}")
+        merged[name] = BoardPower(active=active, listen=listen, sleep=sleep, mic=board.mic)
     return merged, provenance
 
 
@@ -314,18 +331,21 @@ def load_pairs(paths: Iterable[Path]) -> List[Pair]:
     return pairs
 
 
-def energy_per_inference(t: float, L: float, S: float, p_active: float, p_listen: float, p_sleep: float) -> float:
+def energy_per_inference(t: float, L: float, S: float, p_active: float, p_listen: float, p_sleep: float,
+                         p_mic: float = 0.0) -> float:
     """Energy in joules for one inference period.
 
     Parameters
     ----------
     t : float
-        Inference time in seconds (must satisfy ``t <= S``, and ``t <= S - L``
-        when ``S > L``).
+        Inference time in seconds (must satisfy ``t <= S``). When ``S > L`` and
+        ``t > S - L`` the compute overlaps the next window's listening.
     L, S : float
         Window length and stride in seconds.
     p_active, p_listen, p_sleep : float
         Power in watts.
+    p_mic : float
+        The microphone's own power (W), charged during the overlap only.
 
     Returns
     -------
@@ -343,9 +363,11 @@ def energy_per_inference(t: float, L: float, S: float, p_active: float, p_listen
         raise ValueError(f"t={t} s exceeds stride S={S} s")
     if S <= L:
         return p_active * t + p_listen * (S - t)
-    if t > S - L:
-        raise ValueError(f"t={t} s exceeds S - L = {S - L} s; no time to listen and compute")
-    return p_active * t + p_listen * L + p_sleep * (S - L - t)
+    # S > L: listen for L, compute t after the window, sleep for the rest. If t > S - L the
+    # compute overlaps the next window's listening by o; that time is charged P_active plus
+    # the microphone (P_mic), and there is no sleep. o = 0 gives the former formula exactly.
+    overlap = max(0.0, t - (S - L))
+    return p_active * t + p_listen * (L - overlap) + p_mic * overlap + p_sleep * max(0.0, S - L - t)
 
 
 def estimate(
@@ -399,9 +421,6 @@ def estimate(
     if t > S:
         result.reason = "too slow (t > S)"
         return result
-    if S > L and t > S - L:
-        result.reason = "too slow (t > S - L, no compute/listen overlap)"
-        return result
     if max_response_s is not None and t > max_response_s:
         result.reason = "too slow (t > R)"
         return result
@@ -409,7 +428,7 @@ def estimate(
     active = board.active_for(pair.threads)
     for i, bound in enumerate(BOUNDS):
         listen = board.listen[i] + duty * (active[i] - board.listen[i])
-        joules = energy_per_inference(t, L, S, active[i], listen, board.sleep[i])
+        joules = energy_per_inference(t, L, S, active[i], listen, board.sleep[i], board.mic[i])
         result.energy_j[bound] = joules
         result.avg_power_w[bound] = joules / S
     result.feasible = True

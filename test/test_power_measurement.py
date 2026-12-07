@@ -86,7 +86,12 @@ class RecordAndMeasuredSourceTests(unittest.TestCase):
             path.write_text(yaml.safe_dump(data))
             merged, provenance = ee.apply_measured(power, path)
             self.assertEqual(merged, power)
-            self.assertTrue(all("datasheet" in line or "not measured" in line for line in provenance))
+            # Nothing in the (emptied) measured file: every power value is from the datasheet. P_mic is a
+            # fixed per-board value (ESP32-S3 from the 2026-11-29 INA228 run), reported on its own lines.
+            self.assertTrue(all("datasheet" in line or "not measured" in line
+                                for line in provenance if ".mic:" not in line))
+            self.assertEqual(sorted(line.split(":")[0] for line in provenance if ".mic:" in line),
+                             ["esp32s3.mic", "rp2040.mic", "rpi4.mic"])
             window = rec.parse_window_line(self.LINE)
             rec.record(path, "rp2040", "inference_nina_reset", [window, dict(window, power_w_mean=0.105)])
             rec.record(path, "rpi4", "idle", [dict(window, power_w_mean=2.75, power_resolution_w=0.0)])

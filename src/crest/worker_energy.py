@@ -143,12 +143,21 @@ def _preprocessing(path: str, mel_bins: int) -> Tuple[float, Dict[Tuple[str, int
     return hop_s, {k: v for k, v in table.items() if k in explicit}
 
 
-def _uses_only_measured(provenance: Tuple[str, ...], board: str, threads: int, S_s: float, L_s: float) -> bool:
-    """True if every power value this window uses came from measurements."""
+def _uses_only_measured(provenance: Tuple[str, ...], board: str, threads: int, S_s: float, L_s: float,
+                        active_s: Optional[float] = None) -> bool:
+    """True if every power value this window uses came from measurements.
+
+    With S > L, P_sleep counts only when there is sleep time left (S - L - t > 0), and
+    P_mic only when compute overlaps the next window's listening (t > S - L).
+    """
     lines = {line.split(":", 1)[0]: line.split(":", 1)[1] for line in provenance}
     names = [f"{board}.active_{threads}" if board == "rpi4" else f"{board}.active", f"{board}.listen"]
     if S_s > L_s:
-        names.append(f"{board}.sleep")
+        t = 0.0 if active_s is None else float(active_s)
+        if active_s is None or S_s - L_s - t > 0:
+            names.append(f"{board}.sleep")
+        if t > S_s - L_s:
+            names.append(f"{board}.mic")
     return all(name in lines and "measured" in lines[name] and "not measured" not in lines[name]
                and "no measurement" not in lines[name] for name in names)
 
@@ -238,7 +247,7 @@ def energy_per_window_mj(
         raise InfeasibleTiming(f"{key} threads={threads}, t_inference={t:g} s, L={L:g} s, S={S:g} s, "
                                f"{design}: {result.reason}")
     low, high = result.energy_j["low"] * 1e3, result.energy_j["high"] * 1e3
-    measured = power_source == "measured" and _uses_only_measured(provenance, key, int(threads), S, L)
+    measured = power_source == "measured" and _uses_only_measured(provenance, key, int(threads), S, L, result.active_s)
     return WindowEnergy(
         energy_mj=(low + high) / 2.0,
         energy_mj_low=low,

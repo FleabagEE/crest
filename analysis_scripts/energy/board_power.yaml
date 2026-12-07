@@ -9,7 +9,9 @@
 #
 # Model (per inference, window L, stride S, inference time t):
 #   S <= L: E = P_active * t + P_listen * (S - t)
-#   S >  L: E = P_active * t + P_listen * L + P_sleep * (S - L - t)
+#   S >  L: E = P_active * t + P_listen * (L - o) + P_mic * o + P_sleep * max(0, S - L - t),
+#           o = max(0, t - (S - L)): compute overlapping the next window's listening
+#           (P_mic per board in estimate_energy.MIC_POWER; o = 0 is the former formula)
 #
 # P_active is chosen per (board, threads). "listen" means awake between
 # inferences, capturing the next audio window; "sleep" is the lowest-power
