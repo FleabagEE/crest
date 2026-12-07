@@ -190,10 +190,16 @@ def wav_clip(path: Path, seconds: float, frontend: Frontend) -> np.ndarray:
         from training.dataset import read_waveform
 
         return to_int16(crop_or_pad(read_waveform(str(path), SAMPLE_RATE), length))
-    if length != SAMPLE_RATE:
-        raise ValueError("nas_v1 crops are 1 s")
+    nas = _import_nas(frontend.nas_repo)
     # crops(train=False) yields the eval centre crop (symmetric zero pad for short clips).
-    return to_int16(next(_import_nas(frontend.nas_repo).crops(path, path.name, False)))
+    # Hosts from 6cba574 take the crop length (``samples``); older ones crop 1 s only.
+    if length != SAMPLE_RATE:
+        import inspect
+
+        if "samples" not in inspect.signature(nas.crops).parameters:
+            raise ValueError("this nas/data.py crops 1 s only (no samples= argument)")
+        return to_int16(next(nas.crops(path, path.name, False, samples=length)))
+    return to_int16(next(nas.crops(path, path.name, False)))
 
 
 def reference(pcm: np.ndarray, frontend: Frontend) -> np.ndarray:

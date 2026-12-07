@@ -179,6 +179,26 @@ class NasReferenceTests(unittest.TestCase):
                     self.assertLessEqual(stats["int8_max_diff"], 1)
                     self.assertLess(stats["int8_diff_fraction"], 0.02)
 
+    def test_real_clip_crops_to_half_second(self):
+        """wav_clip() crops a real file to 0.5 s with the host's own crops(samples=...)."""
+        import scipy.io.wavfile
+        fe = synthetic_frontend()
+        rng = np.random.default_rng(3)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = golden_logmel.build_host(32, Path(tmp), fe)
+            for seconds in (2.0, 0.3):  # longer than the window (centre crop) and shorter (zero pad)
+                path = Path(tmp) / f"clip_{seconds}.wav"
+                n = int(16000 * seconds)
+                wave = 0.3 * np.sin(2 * np.pi * 700 * np.arange(n) / 16000) + 0.02 * rng.standard_normal(n)
+                scipy.io.wavfile.write(path, 16000, (wave * 32767).astype(np.int16))
+                pcm = golden_logmel.wav_clip(path, 0.5, fe)
+                ref = golden_logmel.reference(pcm, fe)
+                stats = golden_logmel.compare(ref, golden_logmel.reference_int8(ref, fe), golden_logmel.run_host(binary, pcm))
+                with self.subTest(seconds=seconds):
+                    self.assertEqual(len(pcm), 8000)
+                    self.assertEqual(stats["frames"], 51)
+                    self.assertLessEqual(stats["int8_max_diff"], 1)
+
     def test_q31_matches_nas_front_end_on_half_second_windows(self):
         """L = 0.5 s: 51 centred frames, same accuracy as the 1 s windows."""
         fe = synthetic_frontend()
