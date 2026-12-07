@@ -1,6 +1,0 @@
-Published trial_001 for RP2040 in /root/m202a/crest/analysis_scripts/hil_worker/results/live/hardware-test-001
-trial_001: infeasible
-Published trial_002 for ESP32-S3 in /root/m202a/crest/analysis_scripts/hil_worker/results/live/hardware-test-001
-trial_002: valid
-Published trial_003 for Pi4 in /root/m202a/crest/analysis_scripts/hil_worker/results/live/hardware-test-001
-trial_003: error

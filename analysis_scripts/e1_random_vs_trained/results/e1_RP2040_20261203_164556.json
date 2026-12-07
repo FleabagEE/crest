@@ -54,7 +54,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_dummy/bench/rp2040_a145_internal_sram_20261203_164600.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_dummy/bench/rp2040_a145_internal_sram_20261203_164600.txt",
       "arena_used_bytes": 135236,
       "wall_s": 48.778509025025414,
       "upload_s": 18.4,
@@ -79,7 +79,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 6966336,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 185388,
      "frontend_overhead_bytes": 27348,
@@ -148,7 +148,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_trained/bench/rp2040_a145_internal_sram_20261203_164649.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_001_trained/bench/rp2040_a145_internal_sram_20261203_164649.txt",
       "arena_used_bytes": 135252,
       "wall_s": 50.23823131201789,
       "upload_s": 19.3,
@@ -173,7 +173,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 6966336,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 185404,
      "frontend_overhead_bytes": 27348,
@@ -242,7 +242,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_dummy/bench/rp2040_a144_internal_sram_20261203_164740.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_dummy/bench/rp2040_a144_internal_sram_20261203_164740.txt",
       "arena_used_bytes": 134980,
       "wall_s": 52.93341387499822,
       "upload_s": 18.5,
@@ -267,7 +267,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 7965248,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 185132,
      "frontend_overhead_bytes": 27348,
@@ -336,7 +336,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_trained/bench/rp2040_a144_internal_sram_20261203_164833.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_002_trained/bench/rp2040_a144_internal_sram_20261203_164833.txt",
       "arena_used_bytes": 134996,
       "wall_s": 66.73363752799924,
       "upload_s": 39.0,
@@ -361,7 +361,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 7965248,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 185148,
      "frontend_overhead_bytes": 27348,
@@ -411,7 +411,7 @@
      {
       "status": "infeasible",
       "reason": "ram_overflow",
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_dummy/bench/rp2040_a842_internal_sram_20261203_164940.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_dummy/bench/rp2040_a842_internal_sram_20261203_164940.txt",
       "arena_used_bytes": null,
       "wall_s": 9.870027183002094,
       "upload_s": null,
@@ -427,7 +427,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 28090176,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {},
     "bench_reason": "ram_overflow",
     "memory_location": "internal_sram"
@@ -465,7 +465,7 @@
      {
       "status": "infeasible",
       "reason": "ram_overflow",
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_trained/bench/rp2040_a842_internal_sram_20261203_164950.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/RP2040/trial_004_trained/bench/rp2040_a842_internal_sram_20261203_164950.txt",
       "arena_used_bytes": null,
       "wall_s": 3.132600773999002,
       "upload_s": null,
@@ -481,7 +481,7 @@
     "memory_policy": "internal SRAM, static RAM <= 225000 B (CREST max_ram_bytes)",
     "total_macs": 28090176,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {},
     "bench_reason": "ram_overflow",
     "memory_location": "internal_sram"

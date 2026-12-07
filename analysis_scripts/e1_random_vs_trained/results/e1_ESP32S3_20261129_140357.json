@@ -54,7 +54,7 @@
      {
       "status": "infeasible",
       "reason": "arena_too_small",
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_140405.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_140405.txt",
       "arena_used_bytes": null,
       "wall_s": 27.83961089799959,
       "upload_s": 12.9,
@@ -65,7 +65,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a801_psram_20261129_140433.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a801_psram_20261129_140433.txt",
       "arena_used_bytes": 815836,
       "wall_s": 50.280343612999786,
       "upload_s": 12.8,
@@ -87,7 +87,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 28090176,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 46168,
      "frontend_overhead_bytes": 26324,
@@ -156,7 +156,7 @@
      {
       "status": "infeasible",
       "reason": "arena_too_small",
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_140523.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_140523.txt",
       "arena_used_bytes": null,
       "wall_s": 30.037830254001165,
       "upload_s": 18.2,
@@ -167,7 +167,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a801_psram_20261129_140553.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_trained/bench/xiao_esp32s3_a801_psram_20261129_140553.txt",
       "arena_used_bytes": 815836,
       "wall_s": 38.24478405800073,
       "upload_s": 18.1,
@@ -189,7 +189,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 28090176,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 46168,
      "frontend_overhead_bytes": 26324,

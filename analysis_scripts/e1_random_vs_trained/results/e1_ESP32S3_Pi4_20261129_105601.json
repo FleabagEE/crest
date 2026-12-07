@@ -54,7 +54,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_001_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105603.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_001_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105603.txt",
       "arena_used_bytes": 135036,
       "wall_s": 22.350142187000074,
       "upload_s": 9.8,
@@ -75,7 +75,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 6966336,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 180696,
      "frontend_overhead_bytes": 26324,
@@ -144,7 +144,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_001_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_105626.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_001_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_105626.txt",
       "arena_used_bytes": 135052,
       "wall_s": 21.789106903999937,
       "upload_s": 9.4,
@@ -165,7 +165,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 6966336,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 180712,
      "frontend_overhead_bytes": 26324,
@@ -234,7 +234,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_002_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105648.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_002_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105648.txt",
       "arena_used_bytes": 134764,
       "wall_s": 22.768628405999834,
       "upload_s": 9.6,
@@ -255,7 +255,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 7965248,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 180424,
      "frontend_overhead_bytes": 26324,
@@ -324,7 +324,7 @@
      {
       "status": "ok",
       "reason": null,
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_002_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_105711.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_002_trained/bench/xiao_esp32s3_a232_internal_sram_20261129_105711.txt",
       "arena_used_bytes": 134780,
       "wall_s": 22.532289697000124,
       "upload_s": 9.5,
@@ -345,7 +345,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 7965248,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {
      "internal_static_ram_bytes": 180440,
      "frontend_overhead_bytes": 26324,
@@ -395,7 +395,7 @@
      {
       "status": "infeasible",
       "reason": "no_results_file",
-      "path": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105733.txt",
+      "path": "analysis_scripts/e1_random_vs_trained/results/ESP32-S3/trial_004_dummy/bench/xiao_esp32s3_a232_internal_sram_20261129_105733.txt",
       "arena_used_bytes": null,
       "wall_s": 382.311721585,
       "upload_s": null,
@@ -407,7 +407,7 @@
     "memory_policy": "internal SRAM (arena <= 232 KiB, dram0 link limit) first, then PSRAM",
     "total_macs": 28090176,
     "port": "/dev/ttyACM0",
-    "build_cache": "/root/m202a/crest/analysis_scripts/hil_worker/results/build_cache",
+    "build_cache": "analysis_scripts/hil_worker/results/build_cache",
     "deployed_ram": {},
     "bench_reason": "no_results_file",
     "memory_location": "internal_sram"
@@ -489,7 +489,7 @@
      "throttled": "0x0",
      "temp": "46.7'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_001_dummy/bench/pi4_t001_e1-dummy_rpi4_t1_20261129_110358.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_001_dummy/bench/pi4_t001_e1-dummy_rpi4_t1_20261129_110358.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
@@ -541,7 +541,7 @@
      "throttled": "0x0",
      "temp": "47.7'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_001_trained/bench/pi4_t001_e1-train_rpi4_t1_20261129_110400.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_001_trained/bench/pi4_t001_e1-train_rpi4_t1_20261129_110400.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
@@ -593,7 +593,7 @@
      "throttled": "0x0",
      "temp": "47.2'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_002_dummy/bench/pi4_t002_e1-dummy_rpi4_t1_20261129_110402.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_002_dummy/bench/pi4_t002_e1-dummy_rpi4_t1_20261129_110402.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
@@ -645,7 +645,7 @@
      "throttled": "0x0",
      "temp": "47.2'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_002_trained/bench/pi4_t002_e1-train_rpi4_t1_20261129_110404.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_002_trained/bench/pi4_t002_e1-train_rpi4_t1_20261129_110404.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
@@ -697,7 +697,7 @@
      "throttled": "0x0",
      "temp": "48.7'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_004_dummy/bench/pi4_t004_e1-dummy_rpi4_t1_20261129_110406.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_004_dummy/bench/pi4_t004_e1-dummy_rpi4_t1_20261129_110406.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
@@ -749,7 +749,7 @@
      "throttled": "0x0",
      "temp": "48.7'C"
     },
-    "results_file": "/root/m202a/crest/analysis_scripts/e1_random_vs_trained/results/Pi4/trial_004_trained/bench/pi4_t004_e1-train_rpi4_t1_20261129_110408.txt",
+    "results_file": "analysis_scripts/e1_random_vs_trained/results/Pi4/trial_004_trained/bench/pi4_t004_e1-train_rpi4_t1_20261129_110408.txt",
     "flags": "none",
     "retries": [],
     "attempts": 1,
