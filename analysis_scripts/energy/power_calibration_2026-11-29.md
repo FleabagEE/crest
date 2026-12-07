@@ -69,9 +69,9 @@ overhead, which the chip datasheet range does not.
 #!/usr/bin/env bash
 # Flash each ESP32-S3 power variant through the INA228 harness and record 3 x 60 s windows.
 set -u
-cd /root/m202a/crest
+cd <repo>
 source ~/miniforge3/etc/profile.d/conda.sh && conda activate crest
-export ARDUINO_CLI_BIN=/root/m202a/crest/tools/bin/arduino-cli-j4
+export ARDUINO_CLI_BIN=$PWD/tools/bin/arduino-cli-j4
 O=analysis_scripts/energy/results/power_measurements
 for pair in esp32s3_inference:inference esp32s3_listen:listen esp32s3_idle_mic_off:idle_mic_off esp32s3_listen_logmel:listen_logmel esp32s3_light_sleep:sleep; do
   variant=${pair%%:*}; state=${pair##*:}

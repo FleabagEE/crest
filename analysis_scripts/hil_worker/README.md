@@ -109,10 +109,9 @@ which the worker reported as `connection_error` without values. The host's
 own `constraint_failure()` agrees with every run-002 row (RP2040
 `latency_limit`, the others pass).
 
-Artifacts: `results/live/hardware-test-00{1,2}/report.csv`,
-`results/hardware-test-00{1,2}_{worker,publish}.log`,
-`results/hardware-test-00{1,2}/worker_journal.jsonl`. The Pi's address in the
-run-001 journal is replaced by `<pi-host>`.
+Artifacts: `results/live/hardware-test-00{1,2}/report.csv`. The raw worker and
+`publish.py` logs and the worker journals of these runs are kept locally only
+(they contain host paths and the Pi's address) and are not in the repository.
 
 ## MCU build cache (2026-11-27)
 

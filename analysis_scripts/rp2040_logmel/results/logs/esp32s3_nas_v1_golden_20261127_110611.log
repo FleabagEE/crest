@@ -30,4 +30,4 @@ TIMING frame_us n=101 min=619 median=624 max=713
 TIMING batch_1s_us runs=5 min=64685 median=64692 max=64729
 TIMING batch_2s_us runs=5 min=128674 median=128680 max=128685
 DONE
-dump: /root/m202a/crest/analysis_scripts/rp2040_logmel/results/xiao_esp32s3_board_dump_nas_v1_q31_20261127_110706.txt (2025 lines)
+dump: analysis_scripts/rp2040_logmel/results/xiao_esp32s3_board_dump_nas_v1_q31_20261127_110706.txt (2025 lines)
