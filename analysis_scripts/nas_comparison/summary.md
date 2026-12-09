@@ -1,6 +1,6 @@
-# HIL NAS runs, December 2026: what the six runs show
+# HIL NAS runs, December 2026: what the eight runs show
 
-Runs (150 hardware evaluations each; one run per configuration):
+Runs (150 hardware evaluations each; one run per configuration, except joint TPE, which has two seeds):
 
 | Run | Design | Differs from baseline1 in |
 |---|---|---|
@@ -9,10 +9,12 @@ Runs (150 hardware evaluations each; one run per configuration):
 | random | joint, Random sampler | sampler |
 | NoSkip | joint, TPE, skip_training off | skip_training |
 | half_L | joint, TPE, L = 0.5 s, S = 1 s | L_s (and the 0.5 s feature cache) |
+| baseline2 | joint, TPE (MOTPE), seed 43 | sampler seed (a replicate of baseline1) |
+| NSGA2 | joint, NSGA-II (population 30), seed 42 | sampler; one manual restart (section 0) |
 
 Files: `summary_tables.md` (every generated table), `trials.csv` (one row per trial; `run`, `design`,
 `segment`, `eval_index`, v3 outcome, Optuna state, FAIL cause, written energy and both recomputed
-energies), `q1_*`…`q4_*.png`, and `compare_runs.py`, which regenerates everything. It is read-only on
+energies), `q1_*`…`q5_*.png`, and `compare_runs.py`, which regenerates everything. It is read-only on
 `~/hil3_results/` and the worker journals and writes only to this folder.
 
 **Energy in every figure and table is recomputed** from each valid row's measured inference time with the
@@ -29,10 +31,11 @@ S = L runs, basis B equals the written energy, and basis A is about 22 % lower o
 Pi 4 and RP2040 energy is the same on both bases.
 
 Ties: |ΔF1| < 0.02 is treated as a tie. **Measured training noise is about that size** (see Q3): the
-same architecture trained in two runs differs by a median of 0.016, with a 90th percentile of 0.035 and
-a maximum of 0.050. So any F1 gap below about 0.035 is within what retraining alone produces.
+same architecture trained in two runs differs by a median of 0.016, with a 90th percentile of 0.037 and
+a maximum of 0.050 (69 pairs). So any F1 gap below about 0.037 is within what retraining alone
+produces. (Side note: the first six run folders alone gave 40 pairs with a 90th percentile of 0.035.)
 
-## 0. Integrity and settings (all six runs pass)
+## 0. Integrity and settings (all eight runs pass)
 
 - **Report integrity:**
   - every report has contiguous trial numbers, no duplicate (trial, attempt), every row `finalized`, and
@@ -42,21 +45,38 @@ a maximum of 0.050. So any F1 gap below about 0.035 is within what retraining al
   - no stray `report*`/`tmp*` files in the Drive folders, except a `report.gsheet` in `separate/` (a
     Google Sheets file someone opened, not a protocol file).
 - **Re-dispatches** (`restart_count` = 1, a host restart re-sent the trial's hardware request,
-  `nas/run.py:358`): random 9, 81; NoSkip 1, 55, 103; half_L 137.
-- **Backups:** all six folders already had `report.csv`, `config.txt`, `nas.log` and
-  `optuna_history.json`, byte-identical (sha256) to the Drive run folders, so nothing needed copying.
+  `nas/run.py:358`): random 9, 81; NoSkip 1, 55, 103; half_L 137; baseline2 39, 42, 122; NSGA2 66,
+  125. In the two new runs each re-measured the same model; the repeats agree within 0.4 % in latency,
+  and the host used the later attempt.
+- **Backups:** all eight folders have `report.csv`, `config.txt`, `nas.log` and
+  `optuna_history.json`, byte-identical (sha256) to the Drive run folders.
+- **NSGA2 is read from `NSGA2/rollback/`.** After the run finished, the top-level `report.csv` and
+  `optuna_history.json` in its Drive folder were cut back to trials 1-82. Per the host author, this was
+  an accidental "run all" in the notebook that also executed the rollback cell. `rollback/` holds the
+  complete 150-trial report and history and the trial 83+ files (with `rollback_manifest.json`), which
+  is why we read from there. The 82-trial files are an exact prefix of the 150-trial ones.
+- **NSGA2 had one manual restart from trial 82.** Trials 83-86 failed on the ESP32-S3 (the worker saw
+  no new rows for 31 minutes), the study was interrupted and restarted from 82 finalized trials, and
+  those four FAILs were removed: they are not in its report or history. NSGA-II then proposed different
+  architectures for trials 83 onward.
 - **Settings** (every `Study host=` line and every `config.txt`):
-  - the same everywhere: epochs 55, patience 10, monitor `val_accuracy`, sampler seed 42, mel_bins
-    [64, 128], TensorFlow 2.15.1, energy reference 7,500 mJ, policy v3;
-  - the intended differences: sampler Random (random), `skip_training` false (NoSkip), L_s 0.5 (half_L,
-    with its own 0.5 s feature fingerprints), `hw_selection` separate (separate);
-  - also different: `measurement_timeout_s` 180 in baseline1 vs 240 in the others, and
-    `n_startup_trials` 10 per board in separate vs 30 in the joint runs.
+  - the same everywhere: epochs 55, patience 10, monitor `val_accuracy`, mel_bins [64, 128],
+    TensorFlow 2.15.1, energy reference 7,500 mJ, policy v3; sampler seed 42 except baseline2 (43);
+  - the intended differences: sampler Random (random) and NSGA-II with population 30 (NSGA2),
+    `skip_training` false (NoSkip), L_s 0.5 (half_L, with its own 0.5 s feature fingerprints),
+    `hw_selection` separate (separate), seed 43 (baseline2);
+  - also different: `measurement_timeout_s` 180 in baseline1, 240 in separate/random/NoSkip/half_L,
+    300 in baseline2 and NSGA2; `n_startup_trials` 10 in separate (per board) and NSGA2 vs 30 in the
+    joint TPE runs. For NSGA2 the 10 has no effect, per the host author: NSGA-II uses
+    `population_size` = 30, and its start-up is that first generation of 30. Host commit `4f485a9`
+    for NSGA2 vs `6cba574` for every other run.
 - **Proposal streams are not paired across runs.** Each host session seeds its sampler with
   `sampler_seed + completed trials` (`nas/search.py:47-48`, `nas/run.py:628-630`). Every host restart
-  therefore starts a new stream, and every run except separate_Pi restarted 1-3 times.
-  - baseline1 and NoSkip agree only on trial 1: NoSkip restarted after trial 1.
-  - baseline1 and random agree on 9 trials (1-5 and four more).
+  therefore starts a new stream, and every run except separate_Pi restarted 1-6 times.
+  - baseline1 and NoSkip propose the same model on 2 of 150 trials (1 and 31); NoSkip restarted after
+    trial 1, so the match at trial 31 is a coincidence, not pairing.
+  - baseline1 and random agree on 9 trials (1-5 and four more); baseline1 and NSGA2 on 16 (1-10 and
+    six more).
   - So no comparison below is a paired one.
 
 ## 1. Accounting (COMPLETE = Optuna told values; FAIL = told as failed)
@@ -68,6 +88,8 @@ a maximum of 0.050. So any F1 gap below about 0.035 is within what retraining al
 | random | 53 (0) | 56 (49) | 41 (41) | 148 | 58 | 2 |
 | NoSkip | 23 (0) | 106 (100) | 21 (21) | 150 | 29 | 0 |
 | half_L | 17 (**2**) | 121 (121) | 12 (12) | 150 | 15 | 0 |
+| baseline2 | 28 (0) | 92 (90) | 30 (30) | 149 | 29 | 1 |
+| NSGA2 | 14 (0) | 95 (91) | 41 (41) | 149 | 17 | 1 |
 
 **Every FAIL is infrastructure; none comes from a model.**
 
@@ -78,6 +100,8 @@ a maximum of 0.050. So any F1 gap below about 0.035 is within what retraining al
 | random | 2 | see below |
 | NoSkip | 0 | |
 | half_L | 0 | |
+| baseline2 | 1 | 1 Drive sync (trial 28) |
+| NSGA2 | 1 | 1 Drive sync (trial 15); the 4 removed by the manual restart are not counted |
 
 random's two FAILs:
 - **Trial 1:** the worker saw the pending row only near the host's timeout, and the host timed out
@@ -85,28 +109,44 @@ random's two FAILs:
 - **Trial 40:** the worker wrote `ram_limit`, but Drive delivered it after the host's timeout.
 
 Infeasible evaluations are almost all RP2040, from `ram_limit` and `latency_limit`. The ESP32-S3 had
-2 to 6 `latency_limit` per L = 1 s run, and 0 in half_L.
+1 to 6 `latency_limit` per L = 1 s run, and 0 in half_L.
 
 ## Q1. Joint vs separate (same 150 evaluations)
 
-Plots: `q1_fronts.png`, `q1_hypervolume.png`, `q1_board_choice.png`; basis B.
+Plots: `q1_fronts.png`, `q1_hypervolume.png`, `q1_board_choice.png`; basis B. Joint has two seeds
+(baseline1, seed 42; baseline2, seed 43); **separate was run with one seed (42) only.**
 
-- **Hypervolume:** joint 5,498 vs separate 5,441 on basis B (+1.0 %); 5,555 vs 5,494 on basis A
-  (+1.1 %).
+- **Hypervolume:**
+
+  | | joint seed 42 | joint seed 43 | separate seed 42 |
+  |---|---|---|---|
+  | Basis B | 5,498 (+1.0 %) | 5,549 (+2.0 %) | 5,441 |
+  | Basis A | 5,555 (+1.1 %) | 5,604 (+2.0 %) | 5,494 |
+
+  The two joint seeds differ from each other by about as much (0.9 %) as seed 42 differs from separate.
 - **Best F1 per board:**
 
-  | Board | joint | separate | Δ |
-  |---|---|---|---|
-  | ESP32-S3 | **0.7660** | 0.7377 | +0.028 |
-  | Pi 4 | 0.7419 | **0.7691** | −0.027 |
+  | Board | joint seed 42 | joint seed 43 | separate | Δ (seed 42 / 43) |
+  |---|---|---|---|---|
+  | ESP32-S3 | 0.7660 | **0.7739** | 0.7377 | +0.028 / +0.036 |
+  | Pi 4 | 0.7419 | **0.7739** | 0.7691 | −0.027 / +0.005 (tie) |
 
-  Both gaps are above the 0.02 tie rule, but **within the measured training noise** (90th percentile
-  0.035), so neither is a real difference.
-- **What is robust is where the budget went.** Joint put 117 evaluations on the ESP32-S3, 18 on the
-  RP2040 and 15 on the Pi. Separate's fixed 50 / 50 / 50 spent 50 evaluations on the RP2040, where
-  nothing was feasible in either run, and gave the Pi 3.3× joint's budget.
-- **Anytime:** joint was at 5,493 (basis B) after 31 evaluations. Separate as run stays at 0 for 50
-  evaluations because of block order; interleaved it reaches 5,254 by 50 and 5,441 by 100.
+  All gaps are **within the measured training noise** (90th percentile 0.037, max 0.050), so none is a
+  real difference. The Pi gap even changes sign between the two joint seeds.
+- **Where the budget went:**
+
+  | | RP2040 | ESP32-S3 | Pi 4 |
+  |---|---|---|---|
+  | joint seed 42 | 18 | 117 | 15 |
+  | joint seed 43 | 28 | 92 | 30 |
+  | separate seed 42 | 50 | 50 | 50 |
+
+  The split varies a lot between the two joint seeds (the Pi doubled, the ESP32-S3 fell by a fifth),
+  but in both the joint search spent far fewer evaluations on the RP2040, where nothing was feasible
+  in any L = 1 s run, than separate's fixed 50.
+- **Anytime:** joint seed 42 was at 5,493 (basis B) after 31 evaluations; seed 43 at 5,257 by 50 and
+  5,549 by 100. Separate as run stays at 0 for 50 evaluations because of block order; interleaved it
+  reaches 5,254 by 50 and 5,441 by 100.
 
 ## Q2. TPE (baseline1) vs Random (random)
 
@@ -164,12 +204,14 @@ Plots: `q3_epochs.png`, `q3_fronts.png`; basis B.
   baseline1's GPU speed, or 54 min at NoSkip's.
 - **Wall time is not comparable:** 11.4 h NoSkip vs 4.9 h baseline1 of active host time, but Colab ran
   at 7.4 vs 3.1 s/epoch, so the hours mostly measure the GPU session. The other runs were random at
-  6.2 s/epoch and half_L at 1.9.
-- **Training noise estimate** (the basis for the tie caveat throughout): 40 architectures were trained
-  independently in two different L = 1 s runs (each run has its own `training_cache`; cache hits
-  excluded).
-  - |ΔF1| median 0.016, mean 0.017, 90th percentile 0.035, max 0.050.
-  - 13 of 40 pairs are ≥ 0.02.
+  6.2 s/epoch, half_L at 1.9, baseline2 at 4.8 and NSGA2 at 5.8.
+- **Training noise estimate** (the basis for the tie caveat throughout): 69 pairs of the same
+  architecture trained independently in two different L = 1 s runs (each run has its own
+  `training_cache`; cache hits excluded).
+  - |ΔF1| median 0.016, mean 0.017, 90th percentile 0.037, max 0.050.
+  - 25 of 69 pairs are ≥ 0.02.
+  - Side note: before baseline2 and NSGA2 were added, 40 pairs gave median 0.016, 90th percentile
+    0.035, max 0.050.
 
 ## Q4. Window length: baseline1 (L = 1 s) vs half_L (L = 0.5 s), S = 1 s
 
@@ -229,16 +271,54 @@ these are different architectures.
 **Board choice:** similar to baseline1 (ESP32-S3 121 vs 117, RP2040 17 vs 18, Pi 12 vs 15); mel 64 in
 127 vs 124 trials.
 
+## Q5. Sampler: MOTPE (baseline1) vs NSGA-II (NSGA2), same seed 42
+
+Plots: `q5_hypervolume.png` (y axis starts at 5,000), `q5_fronts.png`, `q5_board_choice.png`,
+`q5_infeasible.png`; basis B.
+
+Start-up is 30 random trials for both: MOTPE's `n_startup_trials` 30, and NSGA-II's first generation
+(population 30). "After start-up" is evaluations 31-150. The two runs propose the same architecture for
+16 trials, including 1-10; their F1s still differ (independent training).
+
+- **Infeasible spend:**
+
+  | | MOTPE | NSGA-II |
+  |---|---|---|
+  | Infeasible evaluations, all 150 | 20 | 17 |
+  | Infeasible evaluations after start-up (31-150) | 10 | 9 |
+  | RP2040 evaluations after start-up (31-150) | 10 | 7 |
+  | FAIL | 3 | 1 (+4 removed by the manual restart) |
+
+  Both avoid the RP2040 about equally well after start-up.
+- **Board choice** (RP2040 / ESP32-S3 / Pi 4): MOTPE 18 / 117 / 15, NSGA-II 14 / 95 / 41. NSGA-II kept
+  a steady share on the Pi 4; MOTPE concentrated on the ESP32-S3.
+- **Hypervolume:** MOTPE 5,498 vs NSGA-II 5,403 on basis B (−1.7 %); 5,555 vs 5,458 on basis A
+  (−1.8 %). MOTPE was already ahead during start-up (5,286 vs 5,093 after 10 evaluations) and added
+  its largest step at evaluation 31, its first guided proposal.
+- **Fronts:** MOTPE 9 points, all ESP32-S3; NSGA-II 3 points (2 ESP32-S3, 1 Pi 4). The lowest energy
+  is about the same (321 vs 323 mJ, basis B).
+- **F1:** best 0.7660 (MOTPE, ESP32-S3) vs 0.7545 (NSGA-II, Pi 4), a tie (Δ 0.012). ESP32-S3 best
+  0.7660 vs 0.7495 (Δ 0.017, tie); Pi 4 best 0.7419 vs 0.7545 (tie).
+
+**Same caution as Q1/Q2:** one seed per sampler. The F1 gaps are within training noise (median 0.016,
+90th percentile 0.037, max 0.050). The 1.7 % hypervolume gap is less than twice the 0.9 % gap
+between the two joint TPE seeds, so it is not claimable either. NSGA2 also ran different host code
+(`4f485a9`) and had a manual restart that removed four failed trials.
+
 ## What we can and cannot claim
 
 **Can claim** (robust to the single-run limits):
 
-1. **The pipeline is reliable at this scale.** 900 evaluations in six runs passed every integrity
-   check. All FAILs were infrastructure (Drive sync, USB, governor), and two runs had none.
+1. **The pipeline is reliable at this scale.** 1,100 hardware evaluations in eight run folders (1,050
+   in the seven compared designs) passed every integrity check. All FAILs were infrastructure (Drive
+   sync, USB, governor), and two runs had none. (Not counted: the four NSGA2 trials removed by its
+   manual restart, also infrastructure.)
 2. **A constraint-aware TPE wastes far fewer evaluations on infeasible hardware than Random** (10 vs 44
    infeasible after start-up), and it ended with 2 % more hypervolume.
 3. **Joint search allocates evaluations to the boards that produce feasible models.** Separate search
-   spends a fixed third on the RP2040, where nothing was feasible at L = 1 s.
+   spends a fixed third on the RP2040, where nothing was feasible at L = 1 s. The board split varies a
+   lot between seeds 42 and 43 (ESP32-S3 117 vs 92, Pi 4 15 vs 30, RP2040 18 vs 28), but the joint
+   search spent fewer evaluations on the RP2040 than separate's 50 in both.
 4. **skip_training saves about 10-12 % of training epochs**, with no sign of changing the search
    outcome.
 5. **L = 0.5 s:**
@@ -249,23 +329,29 @@ these are different architectures.
 
 **Cannot claim:**
 
-1. **Any F1 ranking between designs.** All best-F1 gaps (0.009-0.031) are within the measured
-   retraining noise (median 0.016, 90th percentile 0.035), and there is one run per design.
-2. **Hypervolume differences of 1-2 % as significant.** With one seed each, and proposal streams reset
-   at every host restart, a second run could reverse them.
-3. **Wall-clock comparisons between runs.** Colab GPU speed varied 1.9-7.4 s/epoch, and host downtime
+1. **Any F1 ranking between designs.** All best-F1 gaps (0.005-0.036) are within the measured
+   retraining noise (median 0.016, 90th percentile 0.037, max 0.050), and every design except joint
+   TPE has one run.
+2. **Hypervolume differences of 1-2 % as significant.** The two joint TPE seeds already differ by
+   0.9 %, and proposal streams reset at every host restart, so a second run could reverse any of them.
+   This includes MOTPE vs NSGA-II (−1.7 %, one seed each).
+3. **A sampler ranking between MOTPE and NSGA-II.** One seed each; NSGA2 ran newer host code and had a
+   manual restart.
+4. **Wall-clock comparisons between runs.** Colab GPU speed varied 1.9-7.4 s/epoch, and host downtime
    differed.
-4. **Absolute energy, or cross-board energy rankings, beyond the stated basis.** ESP32-S3 active/listen
+5. **Absolute energy, or cross-board energy rankings, beyond the stated basis.** ESP32-S3 active/listen
    is measured; P_sleep (all boards), all RP2040 power and all Pi power are datasheet values.
-5. **The size of half_L's energy saving**, until ESP32-S3 sleep power is measured off USB.
-6. **That L = 0.5 s keeps F1 in general.** One run, and validation uses 0.5 s crops.
+6. **The size of half_L's energy saving**, until ESP32-S3 sleep power is measured off USB.
+7. **That L = 0.5 s keeps F1 in general.** One run, and validation uses 0.5 s crops.
 
 ## Data sources
 
-- `~/hil3_results/{baseline1,separate_final,separate_Pi,random,NoSkip,half_L}/`: `report.csv`,
-  `config.txt`, `nas.log`, `optuna_history.json` (sha256-identical to the Drive folders; Drive read-only).
+- `~/hil3_results/{baseline1,separate_final,separate_Pi,random,NoSkip,half_L,baseline2}/` and
+  `~/hil3_results/NSGA2/rollback/`: `report.csv`, `config.txt`, `nas.log`, `optuna_history.json`
+  (sha256-identical to the Drive folders; Drive read-only).
 - Worker journals: `analysis_scripts/hil_worker/results/<run>/worker_journal.jsonl`.
 - Host code `6cba574` (`analysis_scripts/hil_worker/results/crest_integration_6cba574/`):
-  `measurement_outcome()` / `verify_outcome()` (policy v3), seeding in `nas/search.py`.
+  `measurement_outcome()` / `verify_outcome()` (policy v3), seeding in `nas/search.py`. NSGA2 ran host
+  `4f485a9`, which is not in this repo; its rows are checked with the `6cba574` rules and all pass.
 - Power: `analysis_scripts/energy/board_power.yaml` (datasheet), `board_power_measured.yaml` (INA228);
   log-mel windows: `preprocessing.yaml` (0.5 s measured 2026-12-06).

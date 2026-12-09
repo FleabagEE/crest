@@ -10,17 +10,21 @@
 | random | 150 | True | 0 | 150 | 0 | none | 9, 81 | 0 | validation-macro-f1-window-energy-hil-outcomes-v3 |
 | NoSkip | 150 | True | 0 | 150 | 0 | none | 1, 55, 103 | 0 | validation-macro-f1-window-energy-hil-outcomes-v3 |
 | half_L | 150 | True | 0 | 150 | 0 | none | 137 | 0 | validation-macro-f1-window-energy-hil-outcomes-v3 |
+| baseline2 | 150 | True | 0 | 150 | 0 | none | 39, 42, 122 | 0 | validation-macro-f1-window-energy-hil-outcomes-v3 |
+| NSGA2 | 150 | True | 0 | 150 | 0 | none | 66, 125 | 0 | validation-macro-f1-window-energy-hil-outcomes-v3 |
 
 config.txt settings (sections flattened):
 
-| Run | sampler | sampler_seed | n_startup_trials | hw_selection | trials | measurement_timeout_s | skip_training | epochs | patience | L_s | S_s | mel_bins | platforms | feature fingerprints (64 / 128) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| baseline1 | MOTPE | 42 | 30 | joint | 150 | 180 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 637eb8a833 / 73277a68e9 |
-| separate | MOTPE | 42 | 10 | separate | 150 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 637eb8a833 / 73277a68e9 |
-| separate_Pi | MOTPE | 42 | 10 | joint | 50 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['Pi4'] | 637eb8a833 / 73277a68e9 |
-| random | Random | 42 | 30 | joint | 150 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 637eb8a833 / 73277a68e9 |
-| NoSkip | MOTPE | 42 | 30 | joint | 150 | 240 | False | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 637eb8a833 / 73277a68e9 |
-| half_L | MOTPE | 42 | 30 | joint | 150 | 240 | True | 55 | 10 | 0.5 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | acd4376bb2 / 3f168e9086 |
+| Run | sampler | population_size | sampler_seed | n_startup_trials | hw_selection | trials | measurement_timeout_s | skip_training | epochs | patience | L_s | S_s | mel_bins | platforms | host git_sha | feature fingerprints (64 / 128) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline1 | MOTPE | - | 42 | 30 | joint | 150 | 180 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| separate | MOTPE | - | 42 | 10 | separate | 150 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| separate_Pi | MOTPE | - | 42 | 10 | joint | 50 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| random | Random | - | 42 | 30 | joint | 150 | 240 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| NoSkip | MOTPE | - | 42 | 30 | joint | 150 | 240 | False | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| half_L | MOTPE | - | 42 | 30 | joint | 150 | 240 | True | 55 | 10 | 0.5 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | acd4376bb2 / 3f168e9086 |
+| baseline2 | MOTPE | - | 43 | 30 | joint | 150 | 300 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 6cba574 | 637eb8a833 / 73277a68e9 |
+| NSGA2 | NSGA-II | 30 | 42 | 10 | joint | 150 | 300 | True | 55 | 10 | 1.0 | 1.0 | [64, 128] | ['RP2040', 'ESP32-S3', 'Pi4'] | 4f485a9 | 637eb8a833 / 73277a68e9 |
 
 `Study host=` lines in each run's nas.log (one per host start):
 
@@ -43,6 +47,18 @@ config.txt settings (sections flattened):
 | NoSkip | 12-06 23:17 | MOTPE | 55 | 10 | 1.0 | 1.0 | False | joint | 150 |
 | half_L | 12-07 03:55 | MOTPE | 55 | 10 | 0.5 | 1.0 | True | joint | 150 |
 | half_L | 12-07 08:36 | MOTPE | 55 | 10 | 0.5 | 1.0 | True | joint | 150 |
+| baseline2 | 12-07 21:21 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 00:03 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 00:04 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 00:49 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 01:59 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 02:33 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| baseline2 | 12-08 06:08 | MOTPE | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| NSGA2 | 12-09 00:50 | NSGA-II | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| NSGA2 | 12-09 02:02 | NSGA-II | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| NSGA2 | 12-09 05:10 | NSGA-II | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| NSGA2 | 12-09 07:02 | NSGA-II | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
+| NSGA2 | 12-09 20:08 | NSGA-II | 55 | 10 | 1.0 | 1.0 | True | joint | 150 |
 
 ## 1. Accounting per run and board (COMPLETE = told to Optuna with values; FAIL = told as failed)
 
@@ -68,6 +84,14 @@ config.txt settings (sections flattened):
 | half_L | ESP32-S3 | 121 | 121 | 121 | 0 | 0 |
 | half_L | Pi4 | 12 | 12 | 12 | 0 | 0 |
 | half_L | all | 150 | 150 | 135 | 15 | 0 |
+| joint_seed43 | RP2040 | 28 | 28 | 0 | 28 | 0 |
+| joint_seed43 | ESP32-S3 | 92 | 91 | 90 | 1 | 1 |
+| joint_seed43 | Pi4 | 30 | 30 | 30 | 0 | 0 |
+| joint_seed43 | all | 150 | 149 | 120 | 29 | 1 |
+| nsga2 | RP2040 | 14 | 13 | 0 | 13 | 1 |
+| nsga2 | ESP32-S3 | 95 | 95 | 91 | 4 | 0 |
+| nsga2 | Pi4 | 41 | 41 | 41 | 0 | 0 |
+| nsga2 | all | 150 | 149 | 132 | 17 | 1 |
 
 FAIL causes:
 
@@ -88,6 +112,8 @@ FAIL causes:
 | separate (separate) | ESP32-S3 | 75 | USB: board off the bus (usbip re-attach) |
 | random (random) | ESP32-S3 | 1 | Drive sync: worker saw the row late; host timed out mid-measurement |
 | random (random) | RP2040 | 40 | Drive sync: worker wrote a result, host never saw it (host timeout) |
+| joint_seed43 (baseline2) | ESP32-S3 | 28 | Drive sync: worker wrote a result, host never saw it (host timeout) |
+| nsga2 (NSGA2) | RP2040 | 15 | Drive sync: worker wrote a result, host never saw it (host timeout) |
 
 Excluded (not in any design): separate's original Pi segment, trials 101-150: {'Network: Pi unreachable': 46}.
 
@@ -110,6 +136,12 @@ Infeasible COMPLETE evaluations by reason:
 | half_L | RP2040 | 8 | 7 | 0 |
 | half_L | ESP32-S3 | 0 | 0 | 0 |
 | half_L | Pi4 | 0 | 0 | 0 |
+| joint_seed43 | RP2040 | 25 | 3 | 0 |
+| joint_seed43 | ESP32-S3 | 0 | 1 | 0 |
+| joint_seed43 | Pi4 | 0 | 0 | 0 |
+| nsga2 | RP2040 | 13 | 0 | 0 |
+| nsga2 | ESP32-S3 | 0 | 4 | 0 |
+| nsga2 | Pi4 | 0 | 0 | 0 |
 
 ## 2. Energy on a common basis
 
@@ -128,6 +160,10 @@ Basis A: datasheet power, all boards. Basis B: measured ESP32-S3 active/listen +
 | half_L | RP2040 | 2 | 222.8 | 222.8 | 222.8 | {'estimated': 2} |
 | half_L | ESP32-S3 | 121 | 202.1 | 160.7 | 202.1 | {'estimated': 119, 'measured': 2} |
 | half_L | Pi4 | 12 | 2807.4 | 2807.4 | 2807.4 | {'estimated': 12} |
+| joint_seed43 | ESP32-S3 | 90 | 345.1 | 280.3 | 345.1 | {'measured': 90} |
+| joint_seed43 | Pi4 | 30 | 2823.7 | 2823.7 | 2823.7 | {'estimated': 30} |
+| nsga2 | ESP32-S3 | 91 | 346.9 | 282.8 | 346.9 | {'measured': 91} |
+| nsga2 | Pi4 | 41 | 2825.4 | 2825.4 | 2825.4 | {'estimated': 41} |
 
 Fronts and hypervolume (reference F1 0, 7,500 mJ):
 
@@ -153,6 +189,14 @@ Fronts and hypervolume (reference F1 0, 7,500 mJ):
 | A | half_L | RP2040 | 2 | 1 (1) | 5099 | 0.7004 | 220.1 |
 | A | half_L | ESP32-S3 | 121 | 15 (7) | 5568 | 0.7566 | 138.7 |
 | A | half_L | Pi4 | 12 | 3 (3) | 3553 | 0.7566 | 2804.5 |
+| A | joint_seed43 | all | 120 | 9 (4) | 5604 | 0.7739 | 257.4 |
+| A | joint_seed43 | RP2040 | 0 | - | 0 | - | - |
+| A | joint_seed43 | ESP32-S3 | 90 | 9 (4) | 5604 | 0.7739 | 257.4 |
+| A | joint_seed43 | Pi4 | 30 | 6 (6) | 3626 | 0.7739 | 2813.4 |
+| A | nsga2 | all | 132 | 3 (3) | 5458 | 0.7545 | 249.4 |
+| A | nsga2 | RP2040 | 0 | - | 0 | - | - |
+| A | nsga2 | ESP32-S3 | 91 | 2 (2) | 5434 | 0.7495 | 249.4 |
+| A | nsga2 | Pi4 | 41 | 5 (5) | 3534 | 0.7545 | 2815.7 |
 | B | joint | all | 127 | 9 (5) | 5498 | 0.7660 | 321.0 |
 | B | joint | RP2040 | 0 | - | 0 | - | - |
 | B | joint | ESP32-S3 | 113 | 9 (5) | 5498 | 0.7660 | 321.0 |
@@ -173,6 +217,14 @@ Fronts and hypervolume (reference F1 0, 7,500 mJ):
 | B | half_L | RP2040 | 2 | 1 (1) | 5099 | 0.7004 | 220.1 |
 | B | half_L | ESP32-S3 | 121 | 15 (7) | 5538 | 0.7566 | 178.6 |
 | B | half_L | Pi4 | 12 | 3 (3) | 3553 | 0.7566 | 2804.5 |
+| B | joint_seed43 | all | 120 | 9 (4) | 5549 | 0.7739 | 328.5 |
+| B | joint_seed43 | RP2040 | 0 | - | 0 | - | - |
+| B | joint_seed43 | ESP32-S3 | 90 | 9 (4) | 5549 | 0.7739 | 328.5 |
+| B | joint_seed43 | Pi4 | 30 | 6 (6) | 3626 | 0.7739 | 2813.4 |
+| B | nsga2 | all | 132 | 3 (3) | 5403 | 0.7545 | 322.8 |
+| B | nsga2 | RP2040 | 0 | - | 0 | - | - |
+| B | nsga2 | ESP32-S3 | 91 | 2 (2) | 5379 | 0.7495 | 322.8 |
+| B | nsga2 | Pi4 | 41 | 5 (5) | 3534 | 0.7545 | 2815.7 |
 
 Front points, basis B:
 
@@ -232,15 +284,31 @@ Front points, basis B:
 | half_L | half_L 80 | ESP32-S3 | 64 | 0.7566 | 0.7295 | 210.4 | 168.4 |
 | half_L | half_L 105 | ESP32-S3 | 64 | 0.7566 | 0.7295 | 210.4 | 168.4 |
 | half_L | half_L 116 | ESP32-S3 | 64 | 0.7566 | 0.7295 | 210.4 | 168.4 |
+| joint_seed43 | baseline2 112 | ESP32-S3 | 64 | 0.7170 | 0.7233 | 328.5 | 257.4 |
+| joint_seed43 | baseline2 114 | ESP32-S3 | 64 | 0.7170 | 0.7233 | 328.5 | 257.4 |
+| joint_seed43 | baseline2 74 | ESP32-S3 | 64 | 0.7284 | 0.7135 | 328.6 | 257.5 |
+| joint_seed43 | baseline2 75 | ESP32-S3 | 64 | 0.7284 | 0.7135 | 328.6 | 257.5 |
+| joint_seed43 | baseline2 86 | ESP32-S3 | 64 | 0.7454 | 0.7246 | 336.7 | 268.7 |
+| joint_seed43 | baseline2 110 | ESP32-S3 | 64 | 0.7454 | 0.7246 | 336.7 | 268.7 |
+| joint_seed43 | baseline2 119 | ESP32-S3 | 64 | 0.7454 | 0.7246 | 336.7 | 268.7 |
+| joint_seed43 | baseline2 57 | ESP32-S3 | 64 | 0.7739 | 0.7041 | 345.1 | 280.3 |
+| joint_seed43 | baseline2 109 | ESP32-S3 | 64 | 0.7739 | 0.7041 | 345.1 | 280.3 |
+| nsga2 | NSGA2 142 | ESP32-S3 | 64 | 0.6535 | 0.7028 | 322.8 | 249.4 |
+| nsga2 | NSGA2 112 | ESP32-S3 | 64 | 0.7495 | 0.6549 | 323.4 | 250.2 |
+| nsga2 | NSGA2 148 | Pi4 | 128 | 0.7545 | 0.7445 | 2832.6 | 2832.6 |
 
-## Q1. Joint (baseline1) vs separate, same 150 evaluations
+## Q1. Joint (baseline1 seed 42, baseline2 seed 43) vs separate (one seed, 42), same 150 evaluations
 
-Basis A, HV after 10 / 30 / 50 / 100 / 150: joint 5334 / 5435 / 5548 / 5553 / 5555; separate as run 0 / 0 / 0 / 5347 / 5494; separate interleaved 5238 / 5271 / 5307 / 5494 / 5494.
+Basis A, HV after 10 / 30 / 50 / 100 / 150: joint seed 42 5334 / 5435 / 5548 / 5553 / 5555; joint seed 43 5122 / 5245 / 5309 / 5604 / 5604; separate as run 0 / 0 / 0 / 5347 / 5494; separate interleaved 5238 / 5271 / 5307 / 5494 / 5494.
 
-Basis B, HV after 10 / 30 / 50 / 100 / 150: joint 5286 / 5382 / 5493 / 5497 / 5498; separate as run 0 / 0 / 0 / 5294 / 5441; separate interleaved 5195 / 5219 / 5254 / 5441 / 5441.
+Basis B, HV after 10 / 30 / 50 / 100 / 150: joint seed 42 5286 / 5382 / 5493 / 5497 / 5498; joint seed 43 5077 / 5196 / 5257 / 5549 / 5549; separate as run 0 / 0 / 0 / 5294 / 5441; separate interleaved 5195 / 5219 / 5254 / 5441 / 5441.
 
-- ESP32-S3 best F1: joint 0.7660 vs separate 0.7377 (Δ +0.0282).
-- Pi4 best F1: joint 0.7419 vs separate 0.7691 (Δ -0.0273).
+- ESP32-S3 best F1: joint seed 42 0.7660 vs separate 0.7377 (Δ +0.0282).
+- ESP32-S3 best F1: joint seed 43 0.7739 vs separate 0.7377 (Δ +0.0361).
+- Pi4 best F1: joint seed 42 0.7419 vs separate 0.7691 (Δ -0.0273).
+- Pi4 best F1: joint seed 43 0.7739 vs separate 0.7691 (Δ +0.0047, tie).
+
+Board choice (evaluations RP2040 / ESP32-S3 / Pi4): joint seed 42 18 / 117 / 15; joint seed 43 28 / 92 / 30; separate (seed 42) 50 / 50 / 50. Separate was run with one seed only.
 
 ## Q2. TPE (baseline1) vs Random (random)
 
@@ -269,7 +337,7 @@ Basis B, HV after 10 / 30 / 60 / 100 / 150: TPE 5286 / 5382 / 5496 / 5497 / 5498
 
 Training noise, from architectures trained independently in two different L = 1 s runs (each run has its own training_cache; cache hits excluded):
 
-- 40 cross-run pairs: |ΔF1| median 0.0161, mean 0.0170, 90th percentile 0.0353, max 0.0499; 13 of 40 are >= 0.02.
+- 69 cross-run pairs: |ΔF1| median 0.0160, mean 0.0171, 90th percentile 0.0373, max 0.0499; 25 of 69 are >= 0.02.
 
 Training cost in epochs (independent of Colab GPU speed; cache hits excluded):
 
@@ -279,6 +347,8 @@ Training cost in epochs (independent of Colab GPU speed; cache hits excluded):
 | NoSkip | 141 | 4350 | 831 (27) | 0 | 7.4 |
 | random | 150 | 3317 | 605 (60) | 55 | 6.2 |
 | half_L | 131 | 3686 | 325 (15) | 8 | 1.9 |
+| baseline2 | 138 | 3454 | 376 (30) | 24 | 4.8 |
+| NSGA2 | 139 | 3544 | 161 (18) | 17 | 5.8 |
 
 | Run | active host time (h) | training, all trials (h) | training on non-valid trials (h) | trainings cut short | measurement (h) | host failures |
 |---|---|---|---|---|---|---|
@@ -316,9 +386,43 @@ ESP32-S3 sleep sensitivity (half_L sleeps S - L - t per period; baseline1 never 
 | half_L | 121 | 202.1 | 264.1 | 178.6 | 248.9 |
 - half_L valid rows where compute overlaps listening (inference > S - L = 500 ms): [('9', 'ESP32-S3'), ('29', 'ESP32-S3'), ('86', 'RP2040')]
 
+## Q5. Sampler: MOTPE (baseline1) vs NSGA-II (NSGA2), same seed 42
+
+Start-up: MOTPE samples its first 30 trials at random (n_startup_trials 30); NSGA-II's first generation is its population of 30 random individuals. So 'after start-up' is evaluations 31-150 for both.
+
+Basis A, HV after 10 / 30 / 60 / 100 / 150: MOTPE 5334 / 5435 / 5551 / 5553 / 5555; NSGA-II 5140 / 5346 / 5353 / 5438 / 5458 (-1.8 %).
+
+Basis B, HV after 10 / 30 / 60 / 100 / 150: MOTPE 5286 / 5382 / 5496 / 5497 / 5498; NSGA-II 5093 / 5294 / 5300 / 5384 / 5403 (-1.7 %).
+
+| Sampler | Board | evals | evals 31-150 (after start-up) | infeasible | infeasible in 31-150 | FAIL | best F1 |
+|---|---|---|---|---|---|---|---|
+| joint | RP2040 | 18 | 10 | 18 | 10 | 0 | nan |
+| joint | ESP32-S3 | 117 | 102 | 2 | 0 | 2 | 0.7660 |
+| joint | Pi4 | 15 | 8 | 0 | 0 | 1 | 0.7419 |
+| joint | all | 150 | 120 | 20 | 10 | 3 | 0.7660 |
+| nsga2 | RP2040 | 14 | 7 | 13 | 7 | 1 | nan |
+| nsga2 | ESP32-S3 | 95 | 81 | 4 | 2 | 0 | 0.7495 |
+| nsga2 | Pi4 | 41 | 32 | 0 | 0 | 0 | 0.7545 |
+| nsga2 | all | 150 | 120 | 17 | 9 | 1 | 0.7545 |
+
+| Basis | Sampler | front points | front boards | best F1 | lowest energy (mJ) |
+|---|---|---|---|---|---|
+| A | joint | 9 | {'ESP32-S3': 9} | 0.7660 | 247.0 |
+| A | nsga2 | 3 | {'ESP32-S3': 2, 'Pi4': 1} | 0.7545 | 249.4 |
+| B | joint | 9 | {'ESP32-S3': 9} | 0.7660 | 321.0 |
+| B | nsga2 | 3 | {'ESP32-S3': 2, 'Pi4': 1} | 0.7545 | 322.8 |
+
+- Identical proposals baseline1 vs NSGA2: 16 of 150 (trials [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]...).
+- NSGA2 had one manual restart: trials 83-86 failed on the ESP32-S3 (the worker saw no rows for 31 min), the study was interrupted and restarted from 82 finalized trials; those four FAILs are not in its report.
+
+## Totals
+
+- trials.csv rows (every report row of every run folder): 1100.
+- Hardware evaluations in the compared designs (excluding separate's original Pi segment): 1050 in 7 designs; FAIL 17.
+
 ## Host time per run
 
-| Run | first study start → last tell (UTC) | active host time to its last trial (h) | host failures |
+| Run | first study start → last tell (UTC) | active host time to its last trial (h) | host failures (incl. manual interrupts) |
 |---|---|---|---|
 | baseline1 | 12-04 07:02 → 12-05 04:27 | 4.91 | 3 |
 | separate | 12-05 04:36 → 12-05 10:15 | 4.34 | 1 |
@@ -326,3 +430,5 @@ ESP32-S3 sleep sensitivity (half_L sleeps S - L - t per period; baseline1 never 
 | random | 12-05 22:12 → 12-06 07:34 | 8.64 | 2 |
 | NoSkip | 12-06 07:36 → 12-07 02:44 | 11.38 | 3 |
 | half_L | 12-07 03:55 → 12-07 09:02 | 4.13 | 1 |
+| baseline2 | 12-07 21:21 → 12-08 08:28 | 8.87 | 6 |
+| NSGA2 | 12-09 00:50 → 12-09 21:19 | 8.24 | 4 |

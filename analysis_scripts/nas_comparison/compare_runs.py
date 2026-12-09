@@ -3,12 +3,16 @@
 """Compare the HIL NAS runs (Dec 2026) on a common energy basis.
 
 Runs (backups in ~/hil3_results/, byte-identical to the Drive run folders; read-only):
-- baseline1      joint, MOTPE (TPE), L = 1 s, S = 1 s, skip_training on
+- baseline1      joint, MOTPE (TPE), L = 1 s, S = 1 s, skip_training on, seed 42
+- baseline2      joint, MOTPE, seed 43: a replicate of baseline1 (measurement timeout 300 s)
 - separate       separate studies per board (trials 1-100 from separate_final;
                  the Pi segment from separate_Pi, as decided)
 - random         joint, Random sampler
 - NoSkip         joint, MOTPE, skip_training off
 - half_L         joint, MOTPE, L = 0.5 s, S = 1 s
+- NSGA2          joint, NSGA-II (population 30), seed 42 (timeout 300 s). Read from NSGA2/rollback/:
+                 the 150-trial report and history (the top-level copies were cut back to 82 trials
+                 after the run finished).
 
 Energy is recomputed for every valid row from its measured inference time with the
 CURRENT worker energy model (crest.worker_energy) under two common bases:
@@ -57,8 +61,13 @@ RUNS = {  # run -> (backup dir, journal dir, Drive dir)
     "random": ("random", "random", "random"),
     "NoSkip": ("NoSkip", "NoSkip", "NoSkip"),
     "half_L": ("half_L", "half_L", "half_L"),
+    "baseline2": ("baseline2", "baseline2", "baseline2"),
+    "NSGA2": ("NSGA2/rollback", "NSGA2", "NSGA2"),
 }
-DESIGNS = ("joint", "separate", "random", "noskip", "half_L")
+# "joint" stays baseline1 (seed 42), the reference every Q compares against; baseline2 is its seed-43 replicate.
+DESIGNS = ("joint", "separate", "random", "noskip", "half_L", "joint_seed43", "nsga2")
+DESIGN_OF = {"baseline1": "joint", "random": "random", "NoSkip": "noskip", "half_L": "half_L",
+             "baseline2": "joint_seed43", "NSGA2": "nsga2"}
 BOARDS = ("RP2040", "ESP32-S3", "Pi4")
 TIE_F1 = 0.02
 REF = (0.0, 7500.0)  # hypervolume reference: F1 0, 7,500 mJ (the runs' resolved energy reference)
@@ -140,16 +149,14 @@ def load(p):
         events = journal(run)
         for r in csv.DictReader(open(BACKUP / backup / "report.csv", newline="")):
             n = int(r["trial_num"])
-            if run == "baseline1":
-                design, segment, index = "joint", "joint", n
-            elif run == "separate":
+            if run == "separate":
                 design = "separate" if n <= 100 else "excluded"
                 segment = r["platform"] if n <= 100 else "Pi4 (original, network down)"
                 index = n if n <= 100 else None
             elif run == "separate_Pi":
                 design, segment, index = "separate", "Pi4 (re-run)", 100 + n
             else:
-                design, segment, index = {"random": "random", "NoSkip": "noskip", "half_L": "half_L"}[run], run, n
+                design, segment, index = DESIGN_OF[run], ("joint" if run == "baseline1" else run), n
             kind, _ = p.measurement_outcome(r, cfg)
             state = "FAIL" if r["objective_f1"] == "" else "COMPLETE"
             out = {"run": run, "design": design, "segment": segment, "eval_index": index, **{k: r[k] for k in (
@@ -215,7 +222,7 @@ def host_times(run):
         if " Study host=" in l:
             starts.append(t)
             study.append((t, l))
-        elif "Study failed" in l:
+        elif "Study failed" in l or "Study interrupted" in l:  # NSGA2: one manual interrupt + restart
             fails.append(t)
         elif "Resume=True" in l:
             resumes.append(t)
@@ -273,9 +280,10 @@ def note(fig, text):
     fig.text(0.01, 0.01, text, fontsize=7, color=MUTED)
 
 
-def fronts_plot(name, title, a_rows, b_rows, a_label, b_label, basis):
+def fronts_plot(name, title, a_rows, b_rows, a_label, b_label, basis, extra=()):
+    """Feasible points and Pareto fronts; `extra` adds (rows, color, label) series (e.g. a second seed)."""
     fig, ax = plt.subplots(figsize=(8, 5))
-    for rows_, color, label in ((a_rows, BLUE, a_label), (b_rows, ORANGE, b_label)):
+    for rows_, color, label in ((a_rows, BLUE, a_label), (b_rows, ORANGE, b_label), *extra):
         for b in BOARDS:
             pts = points([r for r in rows_ if r["platform"] == b], basis)
             if pts:
@@ -301,10 +309,18 @@ def hv_plot(name, title, curves, basis, ylim=None):
     fig, ax = plt.subplots(figsize=(8, 4.5))
     for curve, color, dash, label in curves:
         ax.plot(range(1, len(curve) + 1), curve, color=color, linewidth=2, linestyle=dash, label=label)
-        ax.annotate(f"{curve[-1]:.0f}", (len(curve), curve[-1]), textcoords="offset points", xytext=(4, 0), fontsize=8,
-                    color=TEXT)
     if ylim:
         ax.set_ylim(*ylim)
+    # end labels, one per distinct final value, nudged at least 11 px apart so they never overlap
+    fig.canvas.draw()
+    ends = sorted({round(c[-1]) for c, *_ in curves})
+    placed = []
+    for v in ends:
+        y_px = ax.transData.transform((0, v))[1]
+        y_px = max([y_px] + [q + 11 for q in placed[-1:]])
+        placed.append(y_px)
+        ax.annotate(f"{v:.0f}", (max(len(c) for c, *_ in curves), v), textcoords="offset points",
+                    xytext=(4, (y_px - ax.transData.transform((0, v))[1]) * 72 / fig.dpi - 3), fontsize=8, color=TEXT)
     style(ax, title, "Hardware evaluations dispatched (incl. FAIL)",
           "Hypervolume (F1 × mJ)" + (f", axis from {ylim[0]:.0f}" if ylim else ""))
     ax.legend(frameon=False, fontsize=8, loc="lower right")
@@ -379,17 +395,17 @@ def main():
     a("|---|---|---|---|---|---|---|---|---|---|")
     for run in RUNS:
         a(integrity(p, run))
-    keys = ("sampler", "sampler_seed", "n_startup_trials", "hw_selection", "trials", "measurement_timeout_s",
+    keys = ("sampler", "population_size", "sampler_seed", "n_startup_trials", "hw_selection", "trials", "measurement_timeout_s",
             "skip_training", "epochs", "patience", "L_s", "S_s", "mel_bins", "platforms")
     a("\nconfig.txt settings (sections flattened):\n")
-    a("| Run | " + " | ".join(keys) + " | feature fingerprints (64 / 128) |")
-    a("|" + "---|" * (len(keys) + 2))
+    a("| Run | " + " | ".join(keys) + " | host git_sha | feature fingerprints (64 / 128) |")
+    a("|" + "---|" * (len(keys) + 3))
     for run in RUNS:
         c = yaml.safe_load((BACKUP / RUNS[run][0] / "config.txt").read_text())
         flat = {k: v for sec in c["settings"].values() if isinstance(sec, dict) for k, v in sec.items()}
         fp = c.get("cache_fingerprints") or {}
         a(f"| {run} | " + " | ".join(str(flat.get(k, "-")) for k in keys)
-          + f" | {str(fp.get(64, '-'))[:10]} / {str(fp.get(128, '-'))[:10]} |")
+          + f" | {str((c.get('versions') or {}).get('git_sha', '-'))[:7]} | {str(fp.get(64, '-'))[:10]} / {str(fp.get(128, '-'))[:10]} |")
     a("\n`Study host=` lines in each run's nas.log (one per host start):\n")
     a("| Run | Time (UTC) | sampler | epochs | patience | L_s | S_s | skip_training | hw_selection | trials |")
     a("|---|---|---|---|---|---|---|---|---|---|")
@@ -462,29 +478,41 @@ def main():
               f"{fnum(r['test_macro_f1'], float('nan')):.4f} | {e:.1f} | {float(r['energy_mj_A']):.1f} |")
 
     # ---------- Q1 ----------
-    a("\n## Q1. Joint (baseline1) vs separate, same 150 evaluations\n")
+    a("\n## Q1. Joint (baseline1 seed 42, baseline2 seed 43) vs separate (one seed, 42), same 150 evaluations\n")
     seg_pos = {id(r): (r["eval_index"] - 1) % 50 for r in D["separate"]}
     for basis in BASES:
         cj = anytime(D["joint"], basis, lambda r: r["eval_index"])
+        cj2 = anytime(D["joint_seed43"], basis, lambda r: r["eval_index"])
         cs = anytime(D["separate"], basis, lambda r: r["eval_index"])
         ci = anytime(D["separate"], basis, lambda r: (seg_pos[id(r)], BOARDS.index(r["platform"])))
-        a(f"Basis {basis}, HV after 10 / 30 / 50 / 100 / 150: joint "
-          + " / ".join(f"{cj[n - 1]:.0f}" for n in (10, 30, 50, 100, 150)) + "; separate as run "
+        a(f"Basis {basis}, HV after 10 / 30 / 50 / 100 / 150: joint seed 42 "
+          + " / ".join(f"{cj[n - 1]:.0f}" for n in (10, 30, 50, 100, 150)) + "; joint seed 43 "
+          + " / ".join(f"{cj2[n - 1]:.0f}" for n in (10, 30, 50, 100, 150)) + "; separate as run "
           + " / ".join(f"{cs[n - 1]:.0f}" for n in (10, 30, 50, 100, 150)) + "; separate interleaved "
           + " / ".join(f"{ci[n - 1]:.0f}" for n in (10, 30, 50, 100, 150)) + ".\n")
         if basis == "B":
             hv_plot("q1_hypervolume.png", "Q1 joint vs separate: hypervolume vs evaluations (basis B)",
-                    [(cj, BLUE, "-", "joint (baseline1)"), (cs, ORANGE, "-", "separate, as run"),
+                    [(cj, BLUE, "-", "joint seed 42 (baseline1)"), (cj2, AQUA, "-", "joint seed 43 (baseline2)"),
+                     (cs, ORANGE, "-", "separate, as run (seed 42 only)"),
                      (ci, ORANGE, (0, (4, 3)), "separate, interleaved")], "B")
+    best = lambda rs, b: max((float(r["objective_f1"]) for r in rs if r["platform"] == b  # noqa: E731
+                              and r["valid_candidate"] == "1"), default=float("nan"))
     for b in ("ESP32-S3", "Pi4"):
-        fj = max((float(r["objective_f1"]) for r in D["joint"] if r["platform"] == b and r["valid_candidate"] == "1"))
-        fs = max((float(r["objective_f1"]) for r in D["separate"] if r["platform"] == b and r["valid_candidate"] == "1"))
-        a(f"- {b} best F1: joint {fj:.4f} vs separate {fs:.4f} (Δ {fj - fs:+.4f}"
-          f"{', tie' if abs(fj - fs) < TIE_F1 else ''}).")
-    fronts_plot("q1_fronts.png", "Q1 joint vs separate: feasible fronts (basis B)", D["joint"], D["separate"],
-                "joint", "separate", "B")
-    choice_plot("q1_board_choice.png", "Q1 cumulative trials per board",
-                [("joint (baseline1)", D["joint"]), ("separate (fixed 50 / 50 / 50)", D["separate"])])
+        fs = best(D["separate"], b)
+        for d, seed in (("joint", 42), ("joint_seed43", 43)):
+            fj = best(D[d], b)
+            a(f"- {b} best F1: joint seed {seed} {fj:.4f} vs separate {fs:.4f} (Δ {fj - fs:+.4f}"
+              f"{', tie' if abs(fj - fs) < TIE_F1 else ''}).")
+    a("\nBoard choice (evaluations RP2040 / ESP32-S3 / Pi4): " + "; ".join(
+        f"{lab} {' / '.join(str(sum(r['platform'] == b for r in D[d])) for b in BOARDS)}"
+        for d, lab in (("joint", "joint seed 42"), ("joint_seed43", "joint seed 43"), ("separate", "separate (seed 42)")))
+      + ". Separate was run with one seed only.")
+    fronts_plot("q1_fronts.png", "Q1 joint (two seeds) vs separate (one seed): feasible fronts (basis B)",
+                D["joint"], D["separate"], "joint seed 42", "separate seed 42", "B",
+                extra=[(D["joint_seed43"], AQUA, "joint seed 43")])
+    choice_plot("q1_board_choice.png", "Q1 cumulative trials per board (separate: one seed only)",
+                [("joint seed 42 (baseline1)", D["joint"]), ("joint seed 43 (baseline2)", D["joint_seed43"]),
+                 ("separate seed 42 (fixed 50 / 50 / 50)", D["separate"])])
 
     # ---------- Q2 ----------
     a("\n## Q2. TPE (baseline1) vs Random (random)\n")
@@ -509,7 +537,7 @@ def main():
             a(f"| {d} | {b} | {len(sub)} | {len(late)} | {inf(sub)} | {inf(late)} | "
               f"{sum(r['optuna_state'] == 'FAIL' for r in sub)} | {max(v) if v else float('nan'):.4f} |")
     hist = {run: json.load(open(BACKUP / RUNS[run][0] / "optuna_history.json"))["trials"]
-            for run in ("baseline1", "NoSkip", "random")}
+            for run in ("baseline1", "NoSkip", "random")}  # NSGA2 history is loaded in Q5
     same_r = [hist["baseline1"][i]["params"] == hist["random"][i]["params"] for i in range(150)]
     a(f"\n- Identical proposals baseline1 vs random: {sum(same_r)} of 150 "
       f"(trials {[i + 1 for i, x in enumerate(same_r) if x][:5]}{'...' if sum(same_r) > 5 else ''}).")
@@ -549,7 +577,7 @@ def main():
     a("| Run | trainings | epochs, all | epochs on non-valid trials (trials) | trainings stopped early | "
       "median s/epoch (GPU speed) |")
     a("|---|---|---|---|---|---|")
-    for run in ("baseline1", "NoSkip", "random", "half_L"):
+    for run in ("baseline1", "NoSkip", "random", "half_L", "baseline2", "NSGA2"):
         rs_ = [r for r in rows if r["run"] == run and r["training_cache_hit"] == "0"]
         ep = lambda f: sum(int(r["epochs"] or 0) for r in rs_ if f(r))  # noqa: E731
         spe = [float(r["training_time_s"]) / float(r["epochs"]) for r in rs_
@@ -645,9 +673,63 @@ def main():
     fig.savefig(HERE / "q4_latency.png", dpi=110)
     plt.close(fig)
 
+    # ---------- Q5 ----------
+    a("\n## Q5. Sampler: MOTPE (baseline1) vs NSGA-II (NSGA2), same seed 42\n")
+    a("Start-up: MOTPE samples its first 30 trials at random (n_startup_trials 30); NSGA-II's first generation is "
+      "its population of 30 random individuals. So 'after start-up' is evaluations 31-150 for both.\n")
+    for basis in BASES:
+        cj = anytime(D["joint"], basis, lambda r: r["eval_index"])
+        cn = anytime(D["nsga2"], basis, lambda r: r["eval_index"])
+        a(f"Basis {basis}, HV after 10 / 30 / 60 / 100 / 150: MOTPE "
+          + " / ".join(f"{cj[n - 1]:.0f}" for n in (10, 30, 60, 100, 150)) + "; NSGA-II "
+          + " / ".join(f"{cn[n - 1]:.0f}" for n in (10, 30, 60, 100, 150))
+          + f" ({(cn[-1] - cj[-1]) / cj[-1] * 100:+.1f} %).\n")
+        if basis == "B":
+            hv_plot("q5_hypervolume.png", "Q5 MOTPE vs NSGA-II: hypervolume vs evaluations (basis B, seed 42)",
+                    [(cj, BLUE, "-", "MOTPE (baseline1)"), (cn, ORANGE, "-", "NSGA-II (NSGA2)")], "B",
+                    ylim=(5000, 5560))
+    a("| Sampler | Board | evals | evals 31-150 (after start-up) | infeasible | infeasible in 31-150 | FAIL | best F1 |")
+    a("|---|---|---|---|---|---|---|---|")
+    for d in ("joint", "nsga2"):
+        for b in BOARDS + ("all",):
+            sub = [r for r in D[d] if b == "all" or r["platform"] == b]
+            late = [r for r in sub if r["eval_index"] > 30]
+            v = [float(r["objective_f1"]) for r in sub if r["valid_candidate"] == "1"]
+            a(f"| {d} | {b} | {len(sub)} | {len(late)} | {inf(sub)} | {inf(late)} | "
+              f"{sum(r['optuna_state'] == 'FAIL' for r in sub)} | {max(v) if v else float('nan'):.4f} |")
+    a("\n| Basis | Sampler | front points | front boards | best F1 | lowest energy (mJ) |")
+    a("|---|---|---|---|---|---|")
+    for basis in BASES:
+        for d in ("joint", "nsga2"):
+            pts = points(D[d], basis)
+            fr = pareto(pts)
+            a(f"| {basis} | {d} | {len(fr)} | {dict(Counter(r['platform'] for *_, r in fr))} | "
+              f"{max(f for f, *_ in pts):.4f} | {min(e for _, e, _ in pts):.1f} |")
+    h_n = json.load(open(BACKUP / RUNS["NSGA2"][0] / "optuna_history.json"))["trials"]
+    same_n = [hist["baseline1"][i]["params"] == h_n[i]["params"] for i in range(150)]
+    a(f"\n- Identical proposals baseline1 vs NSGA2: {sum(same_n)} of 150 "
+      f"(trials {[i + 1 for i, x in enumerate(same_n) if x][:10]}{'...' if sum(same_n) > 10 else ''}).")
+    a("- NSGA2 had one manual restart: trials 83-86 failed on the ESP32-S3 (the worker saw no rows for 31 min), the "
+      "study was interrupted and restarted from 82 finalized trials; those four FAILs are not in its report.")
+    fronts_plot("q5_fronts.png", "Q5 MOTPE vs NSGA-II: feasible fronts (basis B, seed 42)", D["joint"], D["nsga2"],
+                "MOTPE (baseline1)", "NSGA-II (NSGA2)", "B")
+    choice_plot("q5_board_choice.png", "Q5 cumulative trials per board (seed 42)",
+                [("MOTPE (baseline1)", D["joint"]), ("NSGA-II (NSGA2)", D["nsga2"])])
+    bar_pair("q5_infeasible.png", "Q5 infeasible evaluations per board, after start-up (31-150)",
+             list(BOARDS), [inf([r for r in D["joint"] if r["platform"] == b and r["eval_index"] > 30]) for b in BOARDS],
+             [inf([r for r in D["nsga2"] if r["platform"] == b and r["eval_index"] > 30]) for b in BOARDS],
+             "MOTPE (baseline1)", "NSGA-II (NSGA2)", "Evaluations", "{:.0f}")
+
+    # ---------- totals ----------
+    a("\n## Totals\n")
+    a(f"- trials.csv rows (every report row of every run folder): {len(rows)}.")
+    a(f"- Hardware evaluations in the compared designs (excluding separate's original Pi segment): "
+      f"{sum(r['design'] != 'excluded' for r in rows)} in {len(DESIGNS)} designs; "
+      f"FAIL {sum(r['optuna_state'] == 'FAIL' and r['design'] != 'excluded' for r in rows)}.")
+
     # ---------- time ----------
     a("\n## Host time per run\n")
-    a("| Run | first study start → last tell (UTC) | active host time to its last trial (h) | host failures |")
+    a("| Run | first study start → last tell (UTC) | active host time to its last trial (h) | host failures (incl. manual interrupts) |")
     a("|---|---|---|---|")
     for run, t in T.items():
         a(f"| {run} | {t['start']:%m-%d %H:%M} → {t['end']:%m-%d %H:%M} | {t['active_until'](max(t['told'])) / 3600:.2f} "
